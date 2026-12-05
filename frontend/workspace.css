@@ -1,0 +1,319 @@
+.signed-out .workspace {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+}
+.signed-out #main {
+  width: min(440px, 100%);
+  margin: auto;
+  padding: 24px;
+}
+.login-panel,
+.simple-dialog {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 30px;
+  color: var(--ink);
+  box-shadow: 0 16px 48px #22335412;
+}
+.login-panel > div {
+  margin: 16px 0 24px;
+}
+.login-panel small {
+  color: var(--soft);
+}
+.login-panel h1 {
+  font-size: 24px;
+}
+.control {
+  display: grid;
+  gap: 6px;
+  color: var(--soft);
+  font-weight: 600;
+}
+.control input,
+.control select,
+.scope-filter select,
+.top-actions select,
+.cal-filters input,
+.cal-filters select {
+  max-width: 100%;
+  padding: 8px 11px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--ink);
+  background: white;
+}
+.login-panel form,
+.simple-dialog form {
+  display: grid;
+  gap: 15px;
+}
+.login-panel .btn {
+  justify-content: center;
+}
+.simple-dialog {
+  width: min(430px, 94vw);
+  margin: auto;
+}
+.simple-dialog::backdrop {
+  background: #17203465;
+}
+.simple-dialog footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.simple-dialog [role="alert"],
+.login-panel [role="alert"] {
+  color: var(--red);
+}
+.owner {
+  justify-content: space-between;
+}
+.owner > div {
+  display: grid;
+}
+.owner button {
+  color: #c3cfe6;
+  padding: 2px;
+  font-size: 12px;
+}
+.scope-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 18px 12px;
+  color: var(--soft);
+}
+.cal-panel,
+.audit-panel {
+  overflow: hidden;
+  padding: 18px;
+}
+.cal-head,
+.cal-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.cal-head h2 {
+  font-size: 19px;
+}
+.cal-head .tabs {
+  margin-left: auto;
+}
+.cal-filters label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border-left: 1px solid var(--border);
+  border-top: 1px solid var(--border);
+}
+.cal-grid > b,
+.cal-grid > button {
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  padding: 7px;
+  overflow: hidden;
+}
+.cal-grid > b {
+  text-align: center;
+  background: var(--canvas);
+  font-size: 12px;
+  color: var(--soft);
+}
+.cal-grid > button {
+  min-height: 96px;
+  display: flex;
+  align-items: stretch;
+  flex-direction: column;
+  gap: 3px;
+}
+.cal-grid .muted {
+  color: var(--muted);
+  background: var(--canvas);
+}
+.cal-grid .sel {
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+.cal-grid .today strong {
+  color: var(--focus);
+}
+.cal-event {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 3px;
+  padding: 1px 4px;
+  font-size: 12px;
+  background: var(--blue-bg);
+  color: var(--focus);
+}
+.cal-event.overdue {
+  background: #fbe8e9;
+  color: #a62b45;
+}
+.cal-event.due {
+  background: #fff2d8;
+  color: #8c5611;
+}
+.day-list,
+.time-axis {
+  margin-top: 16px;
+}
+.day-list p,
+.time-axis p {
+  color: var(--muted);
+  padding: 12px 0;
+}
+.day-record {
+  display: flex;
+  gap: 18px;
+  padding: 7px 0;
+}
+.time-axis .axis-scale,
+.period {
+  display: grid;
+  grid-template-columns: 130px 1fr auto;
+  gap: 8px;
+  width: 100%;
+  align-items: center;
+}
+.period {
+  border-top: 1px solid var(--border);
+  padding: 10px 0;
+  grid-template-columns: 130px 1fr;
+}
+.period b small,
+.audit-entry small {
+  display: block;
+  color: var(--soft);
+  font-weight: 400;
+}
+.period > small {
+  grid-column: 2;
+}
+.period > span {
+  height: 12px;
+  border-radius: 4px;
+  position: relative;
+  background: var(--canvas);
+}
+.period i {
+  position: absolute;
+  inset-block: 0;
+  background: var(--accent);
+  border-radius: 4px;
+}
+.period .expired {
+  background: var(--red);
+}
+.cred-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding: 9px 0;
+}
+.cred-line output {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.cred-line button {
+  color: var(--focus);
+  padding: 5px;
+}
+.audit-entry {
+  border-bottom: 1px solid var(--border);
+  padding: 12px 0;
+}
+.audit-panel pre,
+.audit-entry pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rail .brand,
+.rail-foot {
+  flex-shrink: 0;
+}
+.rail nav {
+  flex: 1;
+  min-height: 0;
+}
+.rail-foot {
+  margin-top: 0;
+}
+@media (max-width: 720px) {
+  .cal-panel,
+  .audit-panel {
+    padding: 10px;
+  }
+  .cal-grid > button {
+    min-height: 64px;
+    padding: 3px;
+  }
+  .cal-event {
+    font-size: 10px;
+  }
+  .cal-head .tabs {
+    margin: 0;
+  }
+  .cal-head {
+    gap: 4px;
+  }
+  .time-axis .period,
+  .axis-scale {
+    grid-template-columns: 90px 1fr;
+  }
+  .top-actions .date {
+    display: none;
+  }
+  .top-actions select {
+    max-width: 120px;
+  }
+  .cal-filters input {
+    max-width: 160px;
+  }
+  .signed-out .workspace {
+    margin: 0;
+  }
+  .cal-head h2 {
+    font-size: 16px;
+  }
+}
+.period i {
+  background: linear-gradient(
+    to right,
+    var(--accent) 0 var(--actual),
+    #bec9f7 var(--actual) 100%
+  );
+}
+.period i.expired {
+  background: linear-gradient(
+    to right,
+    var(--accent) 0 var(--actual),
+    #c34a58 var(--actual) 100%
+  );
+}
+.rail .nav-group.second {
+  padding-top: 10px;
+  margin-top: 9px;
+}
+.rail .nav-group {
+  margin-bottom: 6px;
+}
+.rail .nav-item {
+  height: 37px;
+  margin-block: 2px;
+}

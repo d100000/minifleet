@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#111928" />
+    <link rel="stylesheet" href="./workspace.css">
+    <link rel="stylesheet" href="./ai.css">
+    <title>运营总览 · MiniFleet</title>
+    <link rel="icon" href="./assets/mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./app.css" />
+    <link rel="stylesheet" href="./forms.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">跳至主要内容</a>
+    <div class="shell">
+      <aside class="rail" id="rail">
+        <a class="brand" href="#overview"
+          ><img src="./assets/mark.svg" alt="" /><span
+            ><strong>MiniFleet</strong><small>Mac mini 租赁管理</small></span
+          ></a
+        >
+        <nav aria-label="工作空间导航" id="navigation"></nav>
+        <div class="rail-foot">
+          <div class="service-box">
+            <div class="service-title">
+              <span class="indicator" id="service-dot"></span
+              ><span id="service-title">正在连接服务</span>
+            </div>
+            <span class="service-address">MySQL · Localhost</span>
+          </div>
+          <div class="owner">
+            <div class="avatar">
+              <svg class="icon">
+                <use href="./assets/icons.svg#user-round"></use>
+              </svg>
+            </div>
+            <div><b>本机管理员</b><small>本地工作空间</small></div>
+          </div>
+        </div>
+      </aside>
+      <button class="scrim" id="scrim" aria-label="关闭导航" hidden></button>
+      <div class="workspace">
+        <header class="topbar">
+          <button
+            class="icon-btn mobile-toggle"
+            id="menubtn"
+            aria-label="打开导航"
+            aria-expanded="false"
+            aria-controls="rail"
+          >
+            <svg class="icon"><use href="./assets/icons.svg#menu"></use></svg>
+          </button>
+          <div class="breadcrumb">
+            <svg class="icon">
+              <use href="./assets/icons.svg#panel-left"></use></svg
+            ><span>工作空间</span><i>/</i><strong id="crumb">运营总览</strong>
+          </div>
+          <div class="top-actions"><span id="scope-picker"></span>
+            <span class="date" id="top-date"></span
+            ><button
+              class="icon-btn"
+              id="reload"
+              title="刷新数据"
+              aria-label="刷新数据"
+            >
+              <svg class="icon">
+                <use href="./assets/icons.svg#rotate-cw"></use>
+              </svg>
+            </button>
+          </div>
+        </header>
+        <main id="main" tabindex="-1"></main>
+      </div>
+    </div>
+    <div id="toast" role="status" hidden></div>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "name": "mac-mini-rental-api",
+  "private": true,
+  "version": "1.0.0",
+  "description": "本地 Mac mini 租赁管理 API",
+  "type": "module",
+  "engines": {"node": ">=20"},
+  "scripts": {"start": "node server.js"},
+  "dependencies": {"mysql2": "3.24.4"}
+}
