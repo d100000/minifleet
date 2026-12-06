@@ -39,7 +39,7 @@ export function requireAdmin(actor) {
 // text, model inputs, usernames and credentials are recorded as change markers.
 const valueFields = new Set([
   'categoryId','typeId','ownerId','creatorId','enabled','active','maintenance','version',
-  'billingCycle','autoRenew','periods',
+  'billingCycle','autoRenew','autoRenewRevision','periods','orderId','detailCode','renewalAmount','renewalCurrency',
   'expiresOn','macExpiresOn','deliveredAt','activatedAt','startDate','endDate','returnedAt',
   'sortOrder','amount','role','machineId','accountId','leaseId','count','modelConfigId',
   'durationMs','draftId','status','model','chip','memory','storage','os','serial','accountIds','previousOwnerId','newOwnerId','name','field','fields','scope'

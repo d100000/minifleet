@@ -1,5 +1,6 @@
 import { options, actionLabel, localTime, billingCycleLabel } from "./ui.js";
 import { attachAiToMachineForm } from "./ai.js";
+import { openPayment, chargeTerms } from "./billing.js";
 import { state, api, refresh, toast } from "./store.js";
 
 const panel = document.createElement("dialog");
@@ -503,9 +504,30 @@ function machineLabel(m) {
   return m.name ? m.name + " · " + m.machineId : m.machineId;
 }
 function accountEdit(m, a, fixedClaude = false) {
+  const reviewedProviderVersion = state.renewalProviderVersion;
+  const reviewedProviderName = state.renewalProviderName;
   const kinds = usable(state.accountTypes, m.ownerId, a?.typeId);
   const claude = claudeKind();
   const billing = `<section data-claude-billing class="claude-billing">${grid(
+    field("subscriptionRef", "渠道订阅账号标识", {
+      value: a?.subscriptionRef || "",
+      attrs: 'maxlength="191" autocomplete="off" spellcheck="false"',
+      hint: "填写续费服务识别该订阅所用的编号。",
+    }),
+    field("productCode", "渠道续费商品编号", {
+      value: a?.productCode || "",
+      attrs: 'maxlength="160" autocomplete="off" spellcheck="false"',
+    }),
+    field("renewalAmount", "单期续费金额", {
+      value: a?.renewalAmount || "",
+      attrs: 'inputmode="decimal" autocomplete="off"',
+      placeholder: "例如 20.00",
+    }),
+    field("renewalCurrency", "币种代码", {
+      value: a?.renewalCurrency || "",
+      attrs: 'maxlength="3" pattern="[a-zA-Z]{3}" autocapitalize="characters"',
+      placeholder: "例如 USD",
+    }),
     field("billingCycle", "订阅周期", {
       options: options(
         [
@@ -515,7 +537,7 @@ function accountEdit(m, a, fixedClaude = false) {
         a?.billingCycle || "monthly",
       ),
     }),
-  )}<label class="fm-check"><input type="checkbox" name="autoRenew" ${a?.autoRenew ? "checked" : ""}>自动顺延到期日</label>
+  )}<label class="fm-check"><input type="checkbox" name="autoRenew" ${a?.autoRenew ? "checked" : ""}>允许到期后通过渠道自动续费</label>
     <p data-auto-help></p>
     <p data-cycle-preview aria-live="polite"></p></section>`;
   render({
@@ -576,17 +598,49 @@ function accountEdit(m, a, fixedClaude = false) {
   const controls = form.elements;
   const settings = form.querySelector("[data-claude-billing]");
   const preview = form.querySelector("[data-cycle-preview]");
-  function syncBilling() {
+  function syncBilling(event) {
     const isClaude = Number(controls.typeId.value) === claude?.id;
     settings.hidden = !isClaude;
-    controls.billingCycle.disabled = !isClaude;
+    for (const name of [
+      "billingCycle",
+      "subscriptionRef",
+      "productCode",
+      "renewalAmount",
+      "renewalCurrency",
+    ]) {
+      controls[name].disabled = !isClaude;
+    }
+    if (
+      event &&
+      [
+        "billingCycle",
+        "subscriptionRef",
+        "productCode",
+        "renewalAmount",
+        "renewalCurrency",
+      ].includes(event.target.name)
+    ) {
+      controls.autoRenew.checked = false;
+    }
+    const charge = chargeTerms(
+      controls.renewalAmount.value,
+      controls.renewalCurrency.value,
+      controls.productCode.value,
+    );
     const eligible =
-      isClaude && controls.active.checked && Boolean(controls.expiresOn.value);
+      isClaude &&
+      controls.active.checked &&
+      controls.expiresOn.value &&
+      controls.subscriptionRef.value.trim() &&
+      charge &&
+      state.renewalProviderReady;
     controls.autoRenew.disabled = !eligible;
     if (!eligible) controls.autoRenew.checked = false;
     settings.querySelector("[data-auto-help]").textContent = eligible
-      ? "到期日过后按周期更新本地记录。Claude 的账单和扣款由购买渠道处理。"
-      : "启用账号并填写到期日后，可开启自动顺延。";
+      ? `授权「${reviewedProviderName}」在账号到期后按${billingCycleLabel(controls.billingCycle.value) === "按月" ? "月" : "年"}自动续费，每期 ${charge.currency} ${charge.amount}，商品 ${charge.productCode}。`
+      : !state.renewalProviderReady
+        ? "管理员启用续费渠道后，可授权自动续费。"
+        : "启用账号并填写到期日、渠道订阅标识、商品编号和正数金额及币种后，可授权自动续费。";
     const previewStillValid =
       a?.nextRenewalOn &&
       controls.expiresOn.value === a.expiresOn &&
@@ -612,7 +666,14 @@ function accountEdit(m, a, fixedClaude = false) {
       return {
         ...d,
         ...(Number(d.typeId) === claude?.id
-          ? { autoRenew: !!d.autoRenew }
+          ? {
+              autoRenew: !!d.autoRenew,
+              confirmAutoRenew: !!d.autoRenew,
+              ...(d.autoRenew
+                ? { providerVersion: reviewedProviderVersion }
+                : {}),
+              renewalCurrency: (d.renewalCurrency || "").trim().toUpperCase(),
+            }
           : {}),
         typeId: Number(d.typeId),
         active: !!d.active,
@@ -674,10 +735,10 @@ function renewClaudeAccount(a, m) {
   if (!a?.active || !a.expiresOn || a.typeId !== claudeKind()?.id || !m)
     return close();
   render({
-    title: "登记 Claude 续期",
+    title: "补录渠道已付款续期",
     subtitle: machineLabel(m),
     form: true,
-    submitLabel: "确认登记续期",
+    submitLabel: "确认补录",
     content: section(
       a.name ? esc(a.name) : "账号",
       infoGrid([
@@ -685,20 +746,25 @@ function renewClaudeAccount(a, m) {
         ["当前到期日", a.expiresOn],
         ["续期后到期日", a.nextRenewalOn],
       ]) +
-        '<p class="fm-explain">确认后，系统将当前到期日顺延一个订阅周期。</p>',
+        '<p class="fm-explain">适用于已在其他渠道完成付款且订阅已生效的本期续费。补录会更新台账到期日。</p>' +
+        field("receiptRef", "付款凭证编号", {
+          required: true,
+          attrs: 'maxlength="191" autocomplete="off"',
+        }) +
+        '<label class="fm-check"><input name="confirmedPaid" type="checkbox" required>已核对付款凭证、订阅账号和本期有效期</label>',
     ),
   });
   bindSave(
     `/machines/${m.id}/accounts/${a.id}/renew`,
     "POST",
-    () => ({ version: a.version }),
-    "已登记续期",
+    (d) => ({
+      version: a.version,
+      confirmedPaid: !!d.confirmedPaid,
+      receiptRef: d.receiptRef.trim(),
+    }),
+    "已补录已付款续期",
     () => show(() => accountDetail(a.id)),
   );
-}
-export function openClaudeRenewal(id) {
-  const a = state.accounts.find((item) => item.id === id);
-  if (a) show(() => renewClaudeAccount(a, machineFor(a.machineId)));
 }
 function accountStatus(a) {
   if (!a.active) return "已停用";
@@ -731,13 +797,22 @@ function accountDetail(id) {
           ...(isClaude
             ? [
                 ["订阅周期", billingCycleLabel(a.billingCycle)],
-                ["续费设置", a.autoRenew ? "自动顺延到期日" : "手动登记"],
+                ["续费设置", a.autoRenew ? "自动续费" : "手动续费"],
+                ["渠道订阅账号标识", a.subscriptionRef || "未绑定"],
+                ["续费商品编号", a.productCode],
+                [
+                  "单期金额",
+                  chargeTerms(a.renewalAmount, a.renewalCurrency, a.productCode)
+                    ? a.renewalCurrency + " " + a.renewalAmount
+                    : "未设置",
+                ],
                 ...(renewal ? [["顺延一期后到期日", a.nextRenewalOn]] : []),
               ]
             : []),
         ]) +
           (isClaude
-            ? '<a class="inline-link" href="https://claude.ai/settings/billing" target="_blank" rel="noopener noreferrer">打开 Claude 网页订阅账单 ↗</a>'
+            ? '<a class="inline-link" href="https://claude.ai/settings/billing" target="_blank" rel="noopener noreferrer">打开 Claude 网页订阅账单 ↗</a>' +
+              (renewal ? button("record-claude", "补录已付款") : "")
             : ""),
       ) +
       section(
@@ -751,10 +826,17 @@ function accountDetail(id) {
     footer:
       button("delete-account", "删除账号") +
       button("device", "设备详情") +
-      (renewal ? button("renew-claude", "登记续期") : "") +
+      (isClaude
+        ? button("pay-claude", a.latestRenewalOrder ? "续费与订单" : "发起续费")
+        : "") +
       button("edit", "编辑账号", true),
   });
-  action("renew-claude", () => show(() => renewClaudeAccount(a, m), true));
+  action("pay-claude", () =>
+    openPayment(a.id, () => {
+      if (panel.open) accountDetail(a.id);
+    }),
+  );
+  action("record-claude", () => show(() => renewClaudeAccount(a, m), true));
   action("delete-account", () =>
     show(() => confirmAccountDeletion(m, a), true),
   );
@@ -1065,11 +1147,17 @@ function coverageHint(getMachine) {
   const update = () => {
     const machine = getMachine();
     const expiry = machine?.macExpiresOn;
-    note.required = Boolean(machine && end.value && (!expiry || expiry < end.value));
+    note.required = Boolean(
+      machine && end.value && (!expiry || expiry < end.value),
+    );
     hint.textContent = "";
     if (note.required) {
-      const days = expiry ? Math.round((Date.parse(end.value) - Date.parse(expiry)) / 86400000) : null;
-      hint.textContent = machineName(machine) + (days === null ? " · 期限待核实" : ` · 将提前 ${days} 天到期`);
+      const days = expiry
+        ? Math.round((Date.parse(end.value) - Date.parse(expiry)) / 86400000)
+        : null;
+      hint.textContent =
+        machineName(machine) +
+        (days === null ? " · 期限待核实" : ` · 将提前 ${days} 天到期`);
     }
   };
   form.addEventListener("change", update);

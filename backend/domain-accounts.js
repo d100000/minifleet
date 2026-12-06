@@ -1,5 +1,6 @@
 import {
   date,
+  amount,
   invalid,
   openSecret,
   recordId,
@@ -18,6 +19,8 @@ import {
 } from "./domain-common.js";
 import { usableItem } from "./domain-dictionaries.js";
 import { advanceBillingDate } from "./billing-calendar.js";
+import { assertNoUnsettledOrder } from "./renewal-orders.js";
+import { loadRenewalProvider } from "./renewal-provider.js";
 
 const secrets = {
   login: ["loginSecret", "account-login", "登录标识", 256],
@@ -92,14 +95,72 @@ export async function mutateAccount(db, actor, machine, id, input) {
     : null;
   if (isClaude && !["monthly", "yearly"].includes(billingCycle))
     invalid("请选择月付或年付");
-  if (input.autoRenew === true && (!active || !expiresOn))
-    invalid("启用自动续期需要启用账号并填写到期日");
+  const subscriptionRef = isClaude
+    ? Object.hasOwn(input, "subscriptionRef")
+      ? text(input.subscriptionRef, "渠道订阅编号", 191) || null
+      : sameSubscription
+        ? row.subscriptionRef
+        : null
+    : null;
+  if (!isClaude && input.subscriptionRef) invalid("仅 Claude 账号支持绑定订阅");
+  const productCode = isClaude
+    ? Object.hasOwn(input, "productCode")
+      ? text(input.productCode, "渠道商品编号", 160) || null
+      : sameSubscription
+        ? row.productCode
+        : null
+    : null;
+  const rawAmount = isClaude
+    ? Object.hasOwn(input, "renewalAmount")
+      ? amount(input.renewalAmount)
+      : sameSubscription
+        ? row.renewalAmount
+        : null
+    : null;
+  const renewalAmount = rawAmount == null ? null : Number(rawAmount).toFixed(2);
+  if (renewalAmount !== null && Number(renewalAmount) <= 0)
+    invalid("续费金额必须大于零");
+  const renewalCurrency = isClaude
+    ? Object.hasOwn(input, "renewalCurrency")
+      ? text(input.renewalCurrency, "续费币种", 3).toUpperCase() || null
+      : sameSubscription
+        ? row.renewalCurrency
+        : null
+    : null;
+  if (renewalCurrency !== null && !/^[A-Z]{3}$/.test(renewalCurrency))
+    invalid("续费币种需要三位英文字母");
+  const configured = !!(
+    subscriptionRef &&
+    productCode &&
+    renewalAmount &&
+    renewalCurrency
+  );
+  if (input.autoRenew === true && (!active || !expiresOn || !configured))
+    invalid("请先启用账号，填写有效期、渠道订阅编号、商品编号、金额与币种");
   const autoRenew = !!(
     isClaude &&
     active &&
     expiresOn &&
+    configured &&
     (input.autoRenew ?? (sameSubscription && row.autoRenew))
   );
+  let autoRenewRevision = autoRenew ? (row?.autoRenewRevision ?? null) : null;
+  const termsChanged =
+    !row?.autoRenew ||
+    subscriptionRef !== row.subscriptionRef ||
+    billingCycle !== row.billingCycle ||
+    productCode !== row.productCode ||
+    renewalAmount !== row.renewalAmount ||
+    renewalCurrency !== row.renewalCurrency;
+  if (autoRenew && (termsChanged || input.confirmAutoRenew === true)) {
+    const config = await loadRenewalProvider(db);
+    if (!config) conflict("请先配置可用续费渠道");
+    if (input.confirmAutoRenew !== true)
+      invalid("请确认授权该订阅按当前渠道与周期自动续费");
+    if (input.providerVersion !== config.revision)
+      conflict("续费渠道已更新，请刷新后重新确认授权");
+    autoRenewRevision = config.revision;
+  }
   const billingAnchorOn =
     isClaude && expiresOn
       ? sameSubscription &&
@@ -116,6 +177,11 @@ export async function mutateAccount(db, actor, machine, id, input) {
     billingCycle,
     autoRenew,
     billingAnchorOn,
+    subscriptionRef,
+    autoRenewRevision,
+    productCode,
+    renewalAmount,
+    renewalCurrency,
   };
   const changes = {};
   for (const [k, v] of Object.entries(data)) {
@@ -150,6 +216,20 @@ export async function mutateAccount(db, actor, machine, id, input) {
   if (row && !Object.keys(changes).length)
     return { id: row.id, version: row.version };
   if (row) {
+    if (
+      [
+        "typeId",
+        "subscriptionRef",
+        "expiresOn",
+        "billingCycle",
+        "active",
+        "productCode",
+        "renewalAmount",
+        "renewalCurrency",
+      ].some((k) => Object.hasOwn(changes, k))
+    ) {
+      await assertNoUnsettledOrder(db, row.id);
+    }
     await patchRow(db, "machine_accounts", row.id, data);
   } else {
     const keys = Object.keys(data);
@@ -184,10 +264,16 @@ export function saveAccount(actor, machineId, id, input) {
 }
 
 export async function renewAccount(actor, machineId, id, input) {
+  if (input.confirmedPaid !== true)
+    invalid("请明确确认已在渠道完成付款后再补登记");
+  const receiptRef = text(input.receiptRef, "付款凭据编号", 191, {
+    required: true,
+  });
   return transaction(async (db) => {
     const machine = await machineRow(db, actor, machineId);
     const account = await accountRow(db, machine, id);
     checkVersion(account, input.version);
+    await assertNoUnsettledOrder(db, account.id);
     const [[type]] = await db.execute(
       "SELECT systemKey FROM account_types WHERE id=?",
       [account.typeId],
@@ -200,6 +286,33 @@ export async function renewAccount(actor, machineId, id, input) {
     const anchor = account.billingAnchorOn || account.expiresOn;
     const end = advanceBillingDate(account.expiresOn, billingCycle, anchor);
     if (!end) invalid("续期后日期超出可保存范围");
+    const [[paid]] = await db.execute(
+      "SELECT id FROM renewal_orders WHERE accountId=? AND previousExpiresOn=? AND status='succeeded'",
+      [id, account.expiresOn],
+    );
+    if (paid) conflict("该期已有确认成功的渠道订单");
+    const [receipts] = await db.execute(
+      "SELECT receiptSecret FROM manual_renewal_receipts WHERE accountId=? FOR UPDATE",
+      [account.id],
+    );
+    if (
+      receipts.some(
+        ({ receiptSecret }) =>
+          openSecret(receiptSecret, "renewal-receipt").trim() === receiptRef,
+      )
+    )
+      conflict("这张付款凭据已用于该账号的续期登记");
+    await db.execute(
+      "INSERT INTO manual_renewal_receipts(machineId,accountId,actorId,previousExpiresOn,expiresOn,receiptSecret) VALUES (?,?,?,?,?,?)",
+      [
+        machine.id,
+        account.id,
+        actor.id,
+        account.expiresOn,
+        end,
+        seal(receiptRef, "renewal-receipt"),
+      ],
+    );
     await patchRow(db, "machine_accounts", id, {
       expiresOn: end,
       billingCycle,
@@ -210,7 +323,12 @@ export async function renewAccount(actor, machineId, id, input) {
       actor,
       machine,
       "account.renewed",
-      { expiresOn: [account.expiresOn, end], billingCycle, periods: 1 },
+      {
+        expiresOn: [account.expiresOn, end],
+        billingCycle,
+        periods: 1,
+        receiptRef: "已记录",
+      },
       "account",
       account.id,
     );
@@ -228,6 +346,7 @@ export function deleteAccount(actor, machineId, id, input = {}) {
     const machine = await machineRow(db, actor, machineId);
     const account = await accountRow(db, machine, id);
     checkVersion(account, input.version);
+    await assertNoUnsettledOrder(db, account.id);
 
     // Re-running the legacy migration must not recover a deleted credential.
     if (account.legacyKey === "macos") {

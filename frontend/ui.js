@@ -18,6 +18,7 @@ export function billingCycleLabel(cycle) {
   return cycle === "yearly" ? "按年" : "按月";
 }
 const actions = {
+  "renewal.providerConfigured": "修改续费渠道",
   "machine.created": "添加设备",
   "machine.updated": "修改设备档案",
   "machine.transferred": "交接负责人",

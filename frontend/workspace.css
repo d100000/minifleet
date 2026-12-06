@@ -335,3 +335,7 @@
   font-size: 13px;
   line-height: 1.5;
 }
+.payment-dialog .fm-info-grid dd { overflow-wrap: anywhere; }
+.payment-config { display:grid; gap:12px; }
+.payment-config textarea { width:100%; min-height:120px; padding:8px; font:12px/1.5 ui-monospace,monospace; resize:vertical; color:var(--fm-text); border:1px solid var(--fm-line); border-radius:6px; }
+.payment-dialog .fm-footer { flex-wrap:wrap; }

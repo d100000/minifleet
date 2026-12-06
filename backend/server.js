@@ -3,6 +3,10 @@ import { randomUUID } from "node:crypto";
 import * as store from "./store.js";
 import * as access from "./access.js";
 import { handleAi } from "./ai.js";
+import {
+  getProviderSettings,
+  saveProviderSettings,
+} from "./renewal-provider.js";
 import { startBillingScheduler } from "./billing-scheduler.js";
 
 const port = Number(process.env.PORT || 5831);
@@ -101,6 +105,10 @@ async function dispatch(req, res, path, q, ctx) {
   }
   if (path === "/api/bootstrap" && method === "GET")
     return store.bootstrap(user, q);
+  if (path === "/api/renewal-provider" && method === "GET")
+    return getProviderSettings(user);
+  if (path === "/api/renewal-provider" && method === "PATCH")
+    return saveProviderSettings(user, await body(req));
   if (path === "/api/audit" && method === "GET")
     return access.listAudit(user, q);
   if (path === "/api/users" && method === "GET") return access.listUsers(user);
@@ -127,7 +135,7 @@ async function dispatch(req, res, path, q, ctx) {
       return store.deleteDictionary(user, m[1], id);
   }
   m =
-    /^\/api\/machines\/(\d+)(?:\/(maintenance|credentials|transfer|actions|accounts)(?:\/(\d+)(?:\/(credentials|renew))?)?)?$/.exec(
+    /^\/api\/machines\/(\d+)(?:\/(maintenance|credentials|transfer|actions|accounts)(?:\/(\d+)(?:\/(credentials|renew|request-renew|reconcile-renew|check-renewal))?)?)?$/.exec(
       path,
     );
   if (m) {
@@ -142,6 +150,12 @@ async function dispatch(req, res, path, q, ctx) {
         return store.deleteAccount(user, id, accountId, await body(req));
       if (m[4] === "renew" && method === "POST")
         return store.renewAccount(user, id, accountId, await body(req));
+      if (m[4] === "request-renew" && method === "POST")
+        return store.requestRenewal(user, id, accountId, await body(req));
+      if (m[4] === "check-renewal" && method === "POST")
+        return store.checkRenewal(user, id, accountId, await body(req));
+      if (m[4] === "reconcile-renew" && method === "POST")
+        return store.reconcileRenewal(user, id, accountId, await body(req));
       if (m[4] === "credentials" && method === "POST")
         return store.accountCredential(user, id, accountId, await body(req));
       if (

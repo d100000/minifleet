@@ -9,6 +9,7 @@ import {
   validOwner,
 } from "./domain-common.js";
 import { mappedItem } from "./domain-dictionaries.js";
+import { assertNoUnsettledOrder } from "./renewal-orders.js";
 
 export async function transferMachine(actor, id, input) {
   requireAdmin(actor);
@@ -55,10 +56,16 @@ export async function transferMachine(actor, id, input) {
         typeId !== account.typeId &&
         [typeId, account.typeId].includes(claudeType?.id)
       ) {
+        await assertNoUnsettledOrder(db, account.id);
         const toClaude = typeId === claudeType.id;
         data.billingCycle = toClaude ? "monthly" : null;
         data.billingAnchorOn = toClaude ? account.expiresOn : null;
         data.autoRenew = false;
+        data.autoRenewRevision = null;
+        data.subscriptionRef = null;
+        data.productCode = null;
+        data.renewalAmount = null;
+        data.renewalCurrency = null;
         changes.billingCycle = [account.billingCycle, data.billingCycle];
         if (account.autoRenew) changes.autoRenew = [true, false];
       }

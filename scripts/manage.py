@@ -167,7 +167,9 @@ def restore_check(path):
                          "claudeSecret": "info"},
             "machine_accounts": {"loginSecret": "account-login", "passwordSecret": "account-password",
                                  "infoSecret": "account-info"},
-            "ai_config": {"api_key_enc": "ai-api-key"}
+            "manual_renewal_receipts": {"receiptSecret":"renewal-receipt"},
+            "ai_config": {"api_key_enc": "ai-api-key"},
+            "renewal_provider_versions": {"apiKeyEnc": "renewal-provider-key"}
         }
         queries = []
         for table, fields in protected.items():
@@ -265,7 +267,11 @@ def migrate_structure(db):
                      "ownerId": "INT UNSIGNED NULL", "creatorId": "INT UNSIGNED NULL",
                      "categoryId": "INT UNSIGNED NULL", "version": "INT UNSIGNED NOT NULL DEFAULT 1"},
         "machine_accounts": {"billingCycle": "ENUM('monthly','yearly') NULL",
-                             "autoRenew": "BOOLEAN NOT NULL DEFAULT FALSE", "billingAnchorOn": "DATE NULL"},
+                             "autoRenew": "BOOLEAN NOT NULL DEFAULT FALSE", "billingAnchorOn": "DATE NULL",
+                             "subscriptionRef": "VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL",
+                             "productCode":"VARCHAR(160) NULL", "renewalAmount":"DECIMAL(12,2) NULL",
+                             "renewalCurrency":"CHAR(3) CHARACTER SET ascii NULL",
+                             "autoRenewRevision": "INT UNSIGNED NULL"},
         "leases": {"deliveredAt": "DATE NULL", "version": "INT UNSIGNED NOT NULL DEFAULT 1",
                    "coverageNote": "VARCHAR(512) NOT NULL DEFAULT ''"}
     }
@@ -278,6 +284,12 @@ def migrate_structure(db):
     if mysql("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() "
              "AND TABLE_NAME='lease_accounts'", db) != "0":
         migrate_lease_account_links(db)
+    if mysql("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() "
+             "AND TABLE_NAME='machine_accounts' AND INDEX_NAME='uq_renewal_subscription'", db) == "0":
+        mysql("ALTER TABLE machine_accounts ADD UNIQUE KEY uq_renewal_subscription(subscriptionRef)", db)
+    # A legacy ledger preference never authorizes a paid renewal.
+    mysql("UPDATE machine_accounts SET autoRenew=0 WHERE autoRenew=1 "
+          "AND (autoRenewRevision IS NULL OR subscriptionRef IS NULL)", db)
 
 
 def migrate_lease_account_links(db):

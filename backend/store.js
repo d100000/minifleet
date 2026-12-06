@@ -24,6 +24,12 @@ import {
 import { defaultCategory, usableItem } from "./domain-dictionaries.js";
 import { mutateAccount } from "./domain-accounts.js";
 import { advanceBillingDate } from "./billing-calendar.js";
+import { loadRenewalOrders } from "./renewal-orders.js";
+export {
+  requestRenewal,
+  reconcileRenewal,
+  checkRenewal,
+} from "./renewal-orders.js";
 import { auditRows } from "./domain-audit.js";
 export { pool, RequestError, recordId, seal, openSecret } from "./domain-db.js";
 export { readAudit } from "./domain-audit.js";
@@ -328,7 +334,7 @@ export async function bootstrap(actor, options = {}) {
     const [accounts] = await db.execute(
       "SELECT a.id,a.machineId,a.typeId,a.name,a.expiresOn,a.active,a.version," +
         "IF(t.systemKey='claude',COALESCE(a.billingCycle,'monthly'),NULL) AS billingCycle," +
-        "IF(t.systemKey='claude',a.autoRenew,0) AS autoRenew,a.billingAnchorOn," +
+        "IF(t.systemKey='claude',a.autoRenew,0) AS autoRenew,a.billingAnchorOn,a.subscriptionRef,a.productCode,a.renewalAmount,a.renewalCurrency," +
         "a.loginSecret IS NOT NULL AS hasLogin,a.passwordSecret IS NOT NULL AS hasPassword,a.infoSecret IS NOT NULL AS hasInfo " +
         "FROM machine_accounts a JOIN machines m ON m.id=a.machineId JOIN account_types t ON t.id=a.typeId" +
         filter +
@@ -356,6 +362,13 @@ export async function bootstrap(actor, options = {}) {
       }));
     }
     const activity = await auditRows(db, actor, options, true);
+    const [[channel]] = await db.query(
+      "SELECT version,name,enabled FROM renewal_provider_versions ORDER BY version DESC LIMIT 1",
+    );
+    const renewalOrders = await loadRenewalOrders(db, owner);
+    const latest = new Map();
+    for (const order of renewalOrders)
+      if (!latest.has(order.accountId)) latest.set(order.accountId, order);
     await audit(db, actor, {
       action: "scope.read",
       objectType: "workspace",
@@ -364,14 +377,19 @@ export async function bootstrap(actor, options = {}) {
     });
     return {
       today: today(),
+      renewalProviderReady: !!channel?.enabled,
+      renewalProviderVersion: channel?.version || 0,
+      renewalProviderName: channel?.enabled ? channel.name : "",
       machines: machineRows.map((row) =>
         utc({ ...row, maintenance: !!row.maintenance }),
       ),
       leases: leaseRows.map(utc),
+      renewalOrders,
       accounts: accounts.map(({ billingAnchorOn, ...row }) => ({
         ...row,
         active: !!row.active,
         autoRenew: !!row.autoRenew,
+        latestRenewalOrder: latest.get(row.id) ?? null,
         nextRenewalOn: advanceBillingDate(
           row.expiresOn,
           row.billingCycle,

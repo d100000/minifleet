@@ -3,12 +3,12 @@ import { auditPage, dictionaries } from "./admin.js";
 import { drawLogin, drawUsers, logout, ownPassword } from "./session.js";
 import { options, billingCycleLabel } from "./ui.js";
 import { openAiSettings } from "./ai.js";
+import { openPaymentChannel, openPayment } from "./billing.js";
 import { state, refresh, toast, clearData, api } from "./store.js";
 import {
   openMachineForm,
   openAccountDetail,
   openClaudeAccountForm,
-  openClaudeRenewal,
   openMachineDetail,
   openLeaseForm,
   openLeaseDetail,
@@ -25,6 +25,7 @@ const pages = {
   dictionaries: ["分类管理", "layers"],
   users: ["人员管理", "users"],
   settings: ["模型接口", "command"],
+  channel: ["续费渠道", "receipt-text"],
   activity: ["操作记录", "history"],
 };
 const filters = {
@@ -99,7 +100,8 @@ const route = () => {
   return Object.hasOwn(pages, key) ? key : "machines";
 };
 const scoped = (p) =>
-  state.scope === "all" && !["users", "settings", "dictionaries"].includes(p)
+  state.scope === "all" &&
+  !["users", "settings", "channel", "dictionaries"].includes(p)
     ? "all-" + p
     : p;
 const jump = (page, filter = "all") => {
@@ -132,7 +134,7 @@ function nav() {
       .join("") +
     '<div class="nav-group second">设置</div>' +
     navLink("dictionaries") +
-    (admin ? navLink("users") + navLink("settings") : "");
+    (admin ? navLink("users") + navLink("settings") + navLink("channel") : "");
 }
 function action(name, label, cls = "btn", glyph = "plus") {
   return `<button type="button" class="${cls}" data-action="${name}">${icon(glyph)}${label}</button>`;
@@ -497,11 +499,11 @@ function claudeTable() {
         : "—";
       const renew =
         a.active && a.expiresOn
-          ? `<button type="button" class="inline-link" data-renew-claude="${a.id}">登记续期</button>`
+          ? `<button type="button" class="inline-link" data-renew-claude="${a.id}">${a.latestRenewalOrder && ["pending", "processing", "unknown"].includes(a.latestRenewalOrder.status) ? "查看订单" : "发起续费"}</button>`
           : "";
       return `<tr><td><button type="button" class="item-link" data-account="${a.id}"><b>${html(a.name)}</b></button></td>
       <td>${machine}</td><td><span class="mono">${html(a.expiresOn || "—")}</span>${statusText ? `<small class="claude-date-note">${html(statusText)}</small>` : ""}</td>
-      <td>${billingCycleLabel(a.billingCycle)}</td><td>${a.autoRenew ? "自动顺延" : "手动登记"}</td>
+      <td>${billingCycleLabel(a.billingCycle)}</td><td>${a.autoRenew ? "自动续费" : "手动续费"}</td>
       <td><div class="claude-actions"><button type="button" class="inline-link" data-edit-claude="${a.id}">编辑</button>${renew}</div></td></tr>`;
     })
     .join("");
@@ -642,12 +644,27 @@ function render() {
   if (page === "calendar") return calendar(main);
   if (page === "dictionaries") return dictionaries(main);
   if (page === "activity") return auditPage(main);
-  if (page === "users" || page === "settings") {
+  if (["users", "settings", "channel"].includes(page)) {
     if (state.user.role !== "admin") {
       main.textContent = "此页面仅对管理员开放";
       return;
     }
     if (page === "users") return drawUsers(main);
+    if (page === "channel") {
+      main.innerHTML = heading(
+        "续费渠道",
+        "管理 Claude 续费服务的连接和付款授权。",
+        action(
+          "channel-settings",
+          "配置续费渠道",
+          "btn primary",
+          "receipt-text",
+        ),
+      );
+      main.querySelector('[data-action="channel-settings"]').onclick =
+        openPaymentChannel;
+      return;
+    }
     main.innerHTML = heading(
       "模型接口",
       "配置用于设备资料解析的流式 Chat 接口。",
@@ -754,7 +771,7 @@ main.addEventListener("click", async (e) => {
   if (d.account) openAccountDetail(Number(d.account));
   if (d.action === "add-claude") openClaudeAccountForm();
   if (d.editClaude) openClaudeAccountForm(Number(d.editClaude));
-  if (d.renewClaude) openClaudeRenewal(Number(d.renewClaude));
+  if (d.renewClaude) openPayment(Number(d.renewClaude));
   if (d.action === "add-machine") openMachineForm();
   if (d.action === "add-lease") openLeaseForm();
   if (d.action === "refresh") reloadData(true);
