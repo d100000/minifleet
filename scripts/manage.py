@@ -183,6 +183,16 @@ def restore_check(path):
                             "LEFT JOIN account_types t ON t.id=a.typeId WHERE m.id IS NULL OR t.id IS NULL", db)
             if invalid != "0":
                 raise RuntimeError("备份中的机器账号缺少关联设备或类型。")
+        if "lease_accounts" in tables:
+            # Older archives contain only a required accountId foreign key. In a new
+            # archive accountId is the delivery snapshot and liveAccountId can be NULL.
+            has_live = mysql("SHOW COLUMNS FROM lease_accounts LIKE 'liveAccountId'", db)
+            link = "liveAccountId" if has_live else "accountId"
+            invalid = mysql(f"SELECT COUNT(*) FROM lease_accounts b LEFT JOIN leases l ON l.id=b.leaseId "
+                            f"LEFT JOIN machine_accounts a ON a.id=b.{link} WHERE l.id IS NULL OR "
+                            f"(b.{link} IS NOT NULL AND (a.id IS NULL OR a.machineId<>l.machineId OR a.id<>b.accountId))", db)
+            if invalid != "0":
+                raise RuntimeError("备份中的随租账号与租约或设备关联不匹配。")
         # Pipe ciphertext directly to the verifier; no credential values are printed.
         with subprocess.Popen(mysql_cli("mysql") + ["--batch", "--skip-column-names", "--database=" + db,
                               "-e", " UNION ALL ".join(queries)], stdout=subprocess.PIPE) as rows:
@@ -263,6 +273,29 @@ def migrate_structure(db):
         clauses = [f"ADD COLUMN `{name}` {kind}" for name, kind in wanted.items() if name not in columns]
         if clauses:
             mysql(f"ALTER TABLE `{table}` " + ", ".join(clauses), db)
+    migrate_lease_account_links(db)
+
+
+def migrate_lease_account_links(db):
+    # Keep the original ID/name as the delivery record. Once the FK switches,
+    # deleting a credential clears only the live reference, not its history.
+    if not mysql("SHOW COLUMNS FROM lease_accounts LIKE 'liveAccountId'", db):
+        mysql("ALTER TABLE lease_accounts ADD COLUMN liveAccountId INT UNSIGNED NULL AFTER accountId", db)
+    refs = mysql("SELECT COLUMN_NAME,CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE "
+                 "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='lease_accounts' "
+                 "AND REFERENCED_TABLE_NAME='machine_accounts'", db).splitlines()
+    keys = [line.split("\t") for line in refs]
+    old = [key for col, key in keys if col == "accountId"]
+    has_live = any(col == "liveAccountId" for col, key in keys)
+    if has_live and not old:
+        return
+    mysql("UPDATE lease_accounts b JOIN machine_accounts a ON a.id=b.accountId "
+          "SET b.liveAccountId=a.id WHERE b.liveAccountId IS NULL", db)
+    clauses = ["DROP FOREIGN KEY `" + key.replace("`", "``") + "`" for key in old]
+    if not has_live:
+        clauses.append("ADD CONSTRAINT fk_lease_live_account FOREIGN KEY (liveAccountId) "
+                       "REFERENCES machine_accounts(id) ON DELETE SET NULL")
+    mysql("ALTER TABLE lease_accounts " + ", ".join(clauses), db)
 
 
 def enforce_links(db):

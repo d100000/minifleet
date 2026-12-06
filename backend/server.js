@@ -137,6 +137,8 @@ async function dispatch(req, res, path, q, ctx) {
       return store.saveMachine(user, id, await body(req));
     if (op === "accounts") {
       const accountId = m[3] ? store.recordId(m[3]) : null;
+      if (accountId && !m[4] && method === "DELETE")
+        return store.deleteAccount(user, id, accountId, await body(req));
       if (m[4] && method === "POST")
         return store.accountCredential(user, id, accountId, await body(req));
       if (
@@ -155,9 +157,10 @@ async function dispatch(req, res, path, q, ctx) {
       if (fn) return fn(user, id, await body(req));
     }
   }
-  m = /^\/api\/leases\/(\d+)\/(renew|return|deliver)$/.exec(path);
+  m = /^\/api\/leases\/(\d+)\/(renew|return|deliver|end-date)$/.exec(path);
   if (m && method === "POST")
     return {
+      "end-date": store.changeLeaseEndDate,
       renew: store.renewLease,
       return: store.returnLease,
       deliver: store.deliverLease,

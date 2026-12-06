@@ -134,6 +134,41 @@ export function saveAccount(actor, machineId, id, input) {
   );
 }
 
+export function deleteAccount(actor, machineId, id, input = {}) {
+  return transaction(async (db) => {
+    const machine = await machineRow(db, actor, machineId);
+    const account = await accountRow(db, machine, id);
+    checkVersion(account, input.version);
+
+    // Re-running the legacy migration must not recover a deleted credential.
+    if (account.legacyKey === "macos") {
+      await db.execute(
+        "UPDATE machines SET macLoginAccount=NULL,macLoginSecret=NULL WHERE id=?",
+        [machine.id],
+      );
+    } else if (account.legacyKey === "claude") {
+      await db.execute(
+        "UPDATE machines SET claudeAccount=NULL,claudeSecret=NULL,claudeExpiresOn=NULL WHERE id=?",
+        [machine.id],
+      );
+    }
+    await db.execute(
+      "DELETE FROM machine_accounts WHERE machineId=? AND id=?",
+      [machine.id, account.id],
+    );
+    await auditEvent(
+      db,
+      actor,
+      machine,
+      "account.deleted",
+      { name: [account.name, null], typeId: [account.typeId, null] },
+      "account",
+      account.id,
+    );
+    return { id: account.id, machineId: machine.id };
+  });
+}
+
 export async function accountCredential(actor, machineId, id, input) {
   return transaction(async (db) => {
     const m = await machineRow(db, actor, machineId);

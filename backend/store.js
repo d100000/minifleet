@@ -27,9 +27,14 @@ import { auditRows } from "./domain-audit.js";
 export { pool, RequestError, recordId, seal, openSecret } from "./domain-db.js";
 export { readAudit } from "./domain-audit.js";
 export { saveDictionary, deleteDictionary } from "./domain-dictionaries.js";
-export { saveAccount, accountCredential } from "./domain-accounts.js";
+export {
+  saveAccount,
+  deleteAccount,
+  accountCredential,
+} from "./domain-accounts.js";
 export {
   createLease,
+  changeLeaseEndDate,
   renewLease,
   returnLease,
   deliverLease,
@@ -318,7 +323,7 @@ export async function bootstrap(actor, options = {}) {
       args,
     );
     const [bound] = await db.execute(
-      "SELECT b.leaseId,b.accountId,b.label FROM lease_accounts b JOIN leases l ON l.id=b.leaseId JOIN machines m ON m.id=l.machineId" +
+      "SELECT b.leaseId,b.accountId,b.label,b.liveAccountId IS NULL AS deleted FROM lease_accounts b JOIN leases l ON l.id=b.leaseId JOIN machines m ON m.id=l.machineId" +
         filter +
         " ORDER BY b.leaseId,b.accountId",
       args,
@@ -330,6 +335,7 @@ export async function bootstrap(actor, options = {}) {
         id: row.accountId,
         accountId: row.accountId,
         label: row.label,
+        deleted: !!row.deleted,
       });
     }
     const [accounts] = await db.execute(

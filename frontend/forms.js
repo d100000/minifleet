@@ -600,8 +600,14 @@ function accountDetail(id) {
           ["info", "敏感补充信息"],
         ]),
       ),
-    footer: button("device", "设备详情") + button("edit", "编辑账号", true),
+    footer:
+      button("delete-account", "删除账号") +
+      button("device", "设备详情") +
+      button("edit", "编辑账号", true),
   });
+  action("delete-account", () =>
+    show(() => confirmAccountDeletion(m, a), true),
+  );
   action("edit", () => show(() => accountEdit(m, a), true));
   action("device", () => show(() => machineDetail(m.id), true));
   bindCredentials(
@@ -611,6 +617,33 @@ function accountDetail(id) {
 }
 export function openAccountDetail(id) {
   show(() => accountDetail(id));
+}
+function confirmAccountDeletion(m, a) {
+  const lease = currentLease(m.id);
+  const assigned = lease?.accountIds?.includes(a.id);
+  render({
+    title: "删除设备账号",
+    subtitle: machineName(m),
+    form: true,
+    submitLabel: "确认删除",
+    content: section(
+      "即将删除的账号",
+      infoGrid([
+        ["账号名称", a.name],
+        ["账号类型", state.accountTypes.find((t) => t.id === a.typeId)?.name],
+        ...(assigned ? [["当前随租交付给", lease.customer]] : []),
+      ]) +
+        '<p class="fm-explain">删除后，本机保存的登录标识、密码、补充信息和到期提醒会一并移除。已有租约保留交付时的账号名称。此操作无法在面板中撤销。</p>',
+    ),
+  });
+  panel.querySelector('[type="submit"]').classList.add("fm-destructive");
+  bindSave(
+    `/machines/${m.id}/accounts/${a.id}`,
+    "DELETE",
+    () => ({ version: a.version }),
+    "设备账号已删除",
+    () => show(() => machineDetail(m.id)),
+  );
 }
 function transferForm(m) {
   const receivers = state.users.filter((u) => u.enabled && u.id !== m.ownerId);
@@ -1067,11 +1100,13 @@ function leaseDetail(id) {
           ["期限处理说明", l.coverageNote],
           [
             "随租账号",
-            (l.accounts || []).map((a) => a.label || a.name).join("、"),
+            (l.accounts || [])
+              .map((a) => (a.label || a.name) + (a.deleted ? "（已删除）" : ""))
+              .join("、"),
           ],
           ["租约总额", money(l.amount)],
           ...(l.returnedAt ? [["归还日期", l.returnedAt]] : []),
-        ]),
+        ]) + button("end-date", "修改到期日"),
       ) +
       (l.notes
         ? section("租约备注", `<p class="fm-note">${esc(l.notes)}</p>`)
@@ -1111,28 +1146,30 @@ function leaseDetail(id) {
   );
   action("tenant", () => show(() => clientDetail(l.customer, l.contact), true));
   action("return", () => show(() => returnForm(l), true));
-  action("renew", () => show(() => renewForm(l), true));
+  action("renew", () => show(() => leaseEndDateForm(l, "renew"), true));
+  action("end-date", () => show(() => leaseEndDateForm(l, "correct"), true));
 }
 export function openLeaseDetail(id) {
   show(() => leaseDetail(id));
 }
 
-function renewForm(l) {
-  const next = new Date(`${l.endDate}T12:00:00Z`);
-  next.setUTCDate(next.getUTCDate() + 1);
+function leaseEndDateForm(l, mode) {
+  const renewing = mode === "renew";
+  let minimum = l.startDate;
+  if (renewing) {
+    const next = new Date(`${l.endDate}T12:00:00Z`);
+    next.setUTCDate(next.getUTCDate() + 1);
+    minimum = next.toISOString().slice(0, 10);
+  }
   render({
-    title: "办理续租",
+    title: renewing ? "办理续租" : "修改到期日",
     subtitle: l.customer,
     symbol: "lease",
     form: true,
-    submitLabel: "确认续租",
+    submitLabel: renewing ? "确认续租" : "保存到期日",
     content: section(
-      "续租日期",
+      l.returnedAt ? "已归还租约的约定日期" : "租约日期",
       grid(
-        field("coverageNote", "期限处理说明", {
-          wide: true,
-          placeholder: "资源期限不足或未填时，记录跟进安排",
-        }),
         field("previousDate", "原到期日期", {
           type: "date",
           value: l.endDate,
@@ -1140,31 +1177,57 @@ function renewForm(l) {
         }),
         field("endDate", "新到期日期", {
           type: "date",
+          value: renewing ? "" : l.endDate,
           required: true,
-          attrs: `min="${esc(next.toISOString().slice(0, 10))}"`,
+          attrs: `min="${esc(minimum)}"`,
         }),
-      ),
+        l.returnedAt
+          ? ""
+          : field("coverageNote", "期限处理说明", {
+              wide: true,
+              value: renewing ? "" : l.coverageNote,
+              placeholder: "资源期限不足或未填时，记录跟进安排",
+            }),
+      ) +
+        (l.returnedAt
+          ? '<p class="fm-explain">本次更正只更新约定到期日，实际归还日仍为 ' +
+            esc(l.returnedAt) +
+            "。</p>"
+          : ""),
     ),
   });
-  coverageHint(() => {
-    const m = machineFor(l.machineId),
-      ids = l.accountIds || (l.accounts || []).map((a) => a.accountId || a.id);
-    return [
-      { name: machineName(m), expiresOn: m.macExpiresOn },
-      ...state.accounts
-        .filter((a) => ids.includes(a.id))
-        .map((a) => ({ ...a, expiresOn: a.active ? a.expiresOn : null })),
-    ];
-  });
+  if (!l.returnedAt) {
+    const end = panel.querySelector('[name="endDate"]');
+    const note = panel.querySelector('[name="coverageNote"]');
+    coverageHint(() => {
+      const extending = renewing || end.value > l.endDate;
+      note.closest(".fm-field").hidden = !extending;
+      note.disabled = !extending;
+      if (!extending) return [];
+      const m = machineFor(l.machineId);
+      return [
+        { name: machineName(m), expiresOn: m.macExpiresOn },
+        ...(l.accounts || []).map((binding) => {
+          const account = state.accounts.find(
+            (a) => a.id === binding.accountId,
+          );
+          return {
+            name: binding.label,
+            expiresOn: account?.active ? account.expiresOn : null,
+          };
+        }),
+      ];
+    });
+  }
   bindSave(
-    `/leases/${l.id}/renew`,
+    `/leases/${l.id}/${renewing ? "renew" : "end-date"}`,
     "POST",
     (d) => ({
       endDate: d.endDate,
       coverageNote: d.coverageNote,
       version: l.version,
     }),
-    "租约已续期",
+    renewing ? "租约已续期" : "租约到期日已保存",
     () => show(() => leaseDetail(l.id)),
   );
 }

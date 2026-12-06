@@ -98,8 +98,8 @@ export async function createLease(actor, input) {
     );
     for (const a of accounts)
       await db.execute(
-        "INSERT INTO lease_accounts (leaseId,accountId,label) VALUES (?,?,?)",
-        [res.insertId, a.id, a.name],
+        "INSERT INTO lease_accounts (leaseId,accountId,liveAccountId,label) VALUES (?,?,?,?)",
+        [res.insertId, a.id, a.id, a.name],
       );
     await patchRow(db, "machines", m.id, {});
     await auditEvent(
@@ -123,6 +123,15 @@ export async function createLease(actor, input) {
   });
 }
 
+async function boundAccountsForCoverage(db, id) {
+  const [accounts] = await db.execute(
+    "SELECT COALESCE(a.name,CONCAT(la.label,'（已删除）')) AS name,IF(a.active,a.expiresOn,NULL) AS expiresOn " +
+      "FROM lease_accounts la LEFT JOIN machine_accounts a ON a.id=la.liveAccountId WHERE la.leaseId=? FOR UPDATE",
+    [id],
+  );
+  return accounts;
+}
+
 export async function renewLease(actor, id, input) {
   const end = date(input.endDate, "续租到期日期", true);
   return transaction(async (db) => {
@@ -130,10 +139,7 @@ export async function renewLease(actor, id, input) {
     checkVersion(lease, input.version);
     if (lease.returnedAt) conflict("设备已归还，无法续租");
     if (end <= lease.endDate) invalid("新到期日期必须晚于原到期日期");
-    const [accounts] = await db.execute(
-      "SELECT a.name,IF(a.active,a.expiresOn,NULL) AS expiresOn FROM machine_accounts a JOIN lease_accounts la ON la.accountId=a.id WHERE la.leaseId=?",
-      [id],
-    );
+    const accounts = await boundAccountsForCoverage(db, id);
     const note = coverage(machine, accounts, end, input.coverageNote);
     await patchRow(db, "leases", id, { endDate: end, coverageNote: note });
     await auditEvent(
@@ -149,6 +155,54 @@ export async function renewLease(actor, id, input) {
       id,
     );
     return { id, version: lease.version + 1 };
+  });
+}
+
+export async function changeLeaseEndDate(actor, id, input) {
+  return transaction(async (db) => {
+    const { machine, lease } = await lockedLease(db, actor, id);
+    checkVersion(lease, input.version);
+    const end = date(input.endDate, "约定到期日", true);
+    if (end < lease.startDate) invalid("约定到期日不可早于起租日期");
+    const historical = lease.returnedAt !== null;
+    const result = {
+      id: lease.id,
+      endDate: end,
+      version: lease.version,
+      historical,
+    };
+    if (end === lease.endDate) return result;
+
+    const data = { endDate: end };
+    const changes = {
+      endDate: [lease.endDate, end],
+      status: historical ? "已归还 · 历史约定日期更正" : "在租",
+    };
+    if (!historical && end > lease.endDate) {
+      const accounts = await boundAccountsForCoverage(db, lease.id);
+      const explanation = text(input.coverageNote, "期限处理说明", 512);
+      const note = coverage(
+        machine,
+        accounts,
+        end,
+        explanation || lease.coverageNote,
+      );
+      if (note !== lease.coverageNote) {
+        data.coverageNote = note;
+        changes.coverageNote = "已设置";
+      }
+    }
+    await patchRow(db, "leases", lease.id, data);
+    await auditEvent(
+      db,
+      actor,
+      machine,
+      "lease.endDateChanged",
+      changes,
+      "lease",
+      lease.id,
+    );
+    return { ...result, version: lease.version + 1 };
   });
 }
 

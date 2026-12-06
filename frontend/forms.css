@@ -292,6 +292,18 @@
   background: #244abc;
   border-color: #244abc;
 }
+.fm-dialog .fm-btn[data-action="delete-account"] {
+  margin-inline-end: auto;
+  color: #a5283b;
+}
+.fm-dialog .fm-btn.fm-destructive {
+  background: #a5283b;
+  border-color: #a5283b;
+  color: white;
+}
+.fm-dialog .fm-btn.fm-destructive:hover {
+  background: #871f2e;
+}
 .fm-error {
   background: #fff1ef;
   border-top: 1px solid #efd0c9;

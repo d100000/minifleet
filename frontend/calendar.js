@@ -136,7 +136,9 @@ export function calendar(main) {
               const left = Math.max(0, idx(l.startDate)),
                 right = Math.min(idx(end), idx(l.end)),
                 span = right - left + 1,
-                actualEnd = Math.min(right, idx(state.today), idx(l.endDate)),
+                actualEnd = l.returnedAt
+                  ? right
+                  : Math.min(right, idx(state.today), idx(l.endDate)),
                 planned = Math.max(
                   0,
                   Math.min(100, (100 * (actualEnd - left + 1)) / span),

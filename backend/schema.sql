@@ -138,10 +138,11 @@ CREATE TABLE IF NOT EXISTS machine_accounts (
 CREATE TABLE IF NOT EXISTS lease_accounts (
   leaseId INT UNSIGNED NOT NULL,
   accountId INT UNSIGNED NOT NULL,
+  liveAccountId INT UNSIGNED NULL,
   label VARCHAR(255) NOT NULL,
   PRIMARY KEY (leaseId,accountId),
   FOREIGN KEY (leaseId) REFERENCES leases(id),
-  FOREIGN KEY (accountId) REFERENCES machine_accounts(id)
+  CONSTRAINT fk_lease_live_account FOREIGN KEY (liveAccountId) REFERENCES machine_accounts(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS audit_events (
