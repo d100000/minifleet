@@ -26,8 +26,11 @@ export async function transferMachine(actor, id, input) {
       input.categoryId,
     );
     const typeMap = requireObject(input.typeMap ?? {});
+    const [[claudeType]] = await db.execute(
+      "SELECT id FROM account_types WHERE systemKey='claude'",
+    );
     const [accounts] = await db.execute(
-      "SELECT id,typeId FROM machine_accounts WHERE machineId=? ORDER BY typeId,id FOR UPDATE",
+      "SELECT id,typeId,expiresOn,billingCycle,autoRenew FROM machine_accounts WHERE machineId=? ORDER BY typeId,id FOR UPDATE",
       [id],
     );
     const mapped = new Map();
@@ -46,15 +49,28 @@ export async function transferMachine(actor, id, input) {
         );
       }
       const typeId = mapped.get(account.typeId);
+      const data = { typeId };
+      const changes = { typeId: [account.typeId, typeId] };
+      if (
+        typeId !== account.typeId &&
+        [typeId, account.typeId].includes(claudeType?.id)
+      ) {
+        const toClaude = typeId === claudeType.id;
+        data.billingCycle = toClaude ? "monthly" : null;
+        data.billingAnchorOn = toClaude ? account.expiresOn : null;
+        data.autoRenew = false;
+        changes.billingCycle = [account.billingCycle, data.billingCycle];
+        if (account.autoRenew) changes.autoRenew = [true, false];
+      }
       // All open account forms become stale on a handover, including administrator forms.
-      await patchRow(db, "machine_accounts", account.id, { typeId });
+      await patchRow(db, "machine_accounts", account.id, data);
       if (typeId !== account.typeId)
         await auditEvent(
           db,
           actor,
           machine,
           "account.updated",
-          { typeId: [account.typeId, typeId] },
+          changes,
           "account",
           account.id,
         );

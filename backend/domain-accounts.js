@@ -17,6 +17,7 @@ import {
   requireObject,
 } from "./domain-common.js";
 import { usableItem } from "./domain-dictionaries.js";
+import { advanceBillingDate } from "./billing-calendar.js";
 
 const secrets = {
   login: ["loginSecret", "account-login", "登录标识", 256],
@@ -38,8 +39,14 @@ export async function mutateAccount(db, actor, machine, id, input) {
   const row = id == null ? null : await accountRow(db, machine, id);
   if (row) checkVersion(row, input.version);
   const typeId = recordId(input.typeId ?? row?.typeId);
-  if (typeId !== row?.typeId)
-    await usableItem(db, "accountTypes", typeId, machine.ownerId);
+  const type =
+    typeId !== row?.typeId
+      ? await usableItem(db, "accountTypes", typeId, machine.ownerId)
+      : (
+          await db.execute("SELECT systemKey FROM account_types WHERE id=?", [
+            typeId,
+          ])
+        )[0][0];
   const name = text(input.name ?? row?.name, "账号显示名称", 160, {
     required: true,
   });
@@ -73,10 +80,52 @@ export async function mutateAccount(db, actor, machine, id, input) {
     if (duplicate)
       conflict("该设备已有相同登录标识或同类型同名账号，请核对后确认另存");
   }
-  const data = { name, typeId, expiresOn, active };
+  const isClaude = type.systemKey === "claude";
+  const sameSubscription = isClaude && typeId === row?.typeId;
+  const oldCycle = sameSubscription ? (row.billingCycle ?? "monthly") : null;
+  if (!isClaude && (input.billingCycle != null || input.autoRenew === true))
+    invalid("订阅周期和自动续期仅适用于 Claude 账号");
+  if (input.autoRenew !== undefined && typeof input.autoRenew !== "boolean")
+    invalid("自动续期设置无效");
+  const billingCycle = isClaude
+    ? (input.billingCycle ?? oldCycle ?? "monthly")
+    : null;
+  if (isClaude && !["monthly", "yearly"].includes(billingCycle))
+    invalid("请选择月付或年付");
+  if (input.autoRenew === true && (!active || !expiresOn))
+    invalid("启用自动续期需要启用账号并填写到期日");
+  const autoRenew = !!(
+    isClaude &&
+    active &&
+    expiresOn &&
+    (input.autoRenew ?? (sameSubscription && row.autoRenew))
+  );
+  const billingAnchorOn =
+    isClaude && expiresOn
+      ? sameSubscription &&
+        expiresOn === row.expiresOn &&
+        billingCycle === oldCycle
+        ? row.billingAnchorOn || expiresOn
+        : expiresOn
+      : null;
+  const data = {
+    name,
+    typeId,
+    expiresOn,
+    active,
+    billingCycle,
+    autoRenew,
+    billingAnchorOn,
+  };
   const changes = {};
   for (const [k, v] of Object.entries(data)) {
-    const old = !row ? null : k === "active" ? !!row.active : row[k];
+    if (k === "billingAnchorOn") continue;
+    const old = !row
+      ? null
+      : k === "active" || k === "autoRenew"
+        ? !!row[k]
+        : row[k];
+    if (!row && k === "autoRenew" && !v) continue;
     if (old !== v) changes[k] = [old, v];
   }
   const clear = input.clearFields ?? [];
@@ -132,6 +181,46 @@ export function saveAccount(actor, machineId, id, input) {
   return transaction(async (db) =>
     mutateAccount(db, actor, await machineRow(db, actor, machineId), id, input),
   );
+}
+
+export async function renewAccount(actor, machineId, id, input) {
+  return transaction(async (db) => {
+    const machine = await machineRow(db, actor, machineId);
+    const account = await accountRow(db, machine, id);
+    checkVersion(account, input.version);
+    const [[type]] = await db.execute(
+      "SELECT systemKey FROM account_types WHERE id=?",
+      [account.typeId],
+    );
+    if (type.systemKey !== "claude")
+      invalid("仅 Claude 账号可按订阅周期登记续期");
+    if (!account.active || !account.expiresOn)
+      conflict("请先启用账号并填写到期日");
+    const billingCycle = account.billingCycle || "monthly";
+    const anchor = account.billingAnchorOn || account.expiresOn;
+    const end = advanceBillingDate(account.expiresOn, billingCycle, anchor);
+    if (!end) invalid("续期后日期超出可保存范围");
+    await patchRow(db, "machine_accounts", id, {
+      expiresOn: end,
+      billingCycle,
+      billingAnchorOn: anchor,
+    });
+    await auditEvent(
+      db,
+      actor,
+      machine,
+      "account.renewed",
+      { expiresOn: [account.expiresOn, end], billingCycle, periods: 1 },
+      "account",
+      account.id,
+    );
+    return {
+      id: account.id,
+      version: account.version + 1,
+      expiresOn: end,
+      nextRenewalOn: advanceBillingDate(end, billingCycle, anchor),
+    };
+  });
 }
 
 export function deleteAccount(actor, machineId, id, input = {}) {

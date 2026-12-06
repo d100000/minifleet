@@ -30,36 +30,11 @@ async function lockedLease(db, actor, id) {
   return { machine, lease };
 }
 
-async function bindings(db, machineId, ids) {
-  if (!Array.isArray(ids) || ids.length > 100)
-    invalid("随租账号最多可选 100 项");
-  const keys = [...new Set(ids.map(recordId))];
-  if (!keys.length) return [];
-  const [rows] = await db.execute(
-    "SELECT id,name,expiresOn,active FROM machine_accounts WHERE machineId=? AND id IN (" +
-      keys.map(() => "?").join(",") +
-      ") FOR UPDATE",
-    [machineId, ...keys],
-  );
-  if (rows.length !== keys.length || rows.some((row) => !row.active))
-    invalid("随租账号已停用或已变更，请重新选择");
-  return rows;
-}
-
-function coverage(machine, accounts, end, note) {
-  const gaps = [
-    { name: "设备", expiresOn: machine.macExpiresOn },
-    ...accounts,
-  ].filter((x) => !x.expiresOn || x.expiresOn < end);
+function coverage(machine, end, note) {
   const message = text(note, "期限处理说明", 512);
-  if (gaps.length && !message) {
-    const summary = gaps
-      .slice(0, 4)
-      .map(
-        (x) =>
-          x.name + (x.expiresOn ? "到期日为 " + x.expiresOn : "期限待核实"),
-      )
-      .join("、");
+  const expiresOn = machine.macExpiresOn;
+  if ((!expiresOn || expiresOn < end) && !message) {
+    const summary = expiresOn ? "设备到期日为 " + expiresOn : "设备期限待核实";
     conflict(summary + "，请填写期限处理说明后继续");
   }
   return message;
@@ -90,17 +65,11 @@ export async function createLease(actor, input) {
     );
     if (previous.latest && start < previous.latest)
       invalid("起租日期不能早于上次归还日期 " + previous.latest);
-    const accounts = await bindings(db, id, input.accountIds ?? []);
-    const note = coverage(m, accounts, end, input.coverageNote);
+    const note = coverage(m, end, input.coverageNote);
     const [res] = await db.execute(
       "INSERT INTO leases (machineId,customer,contact,startDate,endDate,amount,notes,coverageNote) VALUES (?,?,?,?,?,?,?,?)",
       [id, customer, contact, start, end, price, notes, note],
     );
-    for (const a of accounts)
-      await db.execute(
-        "INSERT INTO lease_accounts (leaseId,accountId,liveAccountId,label) VALUES (?,?,?,?)",
-        [res.insertId, a.id, a.id, a.name],
-      );
     await patchRow(db, "machines", m.id, {});
     await auditEvent(
       db,
@@ -111,7 +80,6 @@ export async function createLease(actor, input) {
         startDate: [null, start],
         endDate: [null, end],
         amount: [null, price],
-        accountIds: [[], accounts.map((a) => a.id)],
         customer: "已设置",
         ...(contact && { contact: "已设置" }),
         ...(note && { coverageNote: "已设置" }),
@@ -123,15 +91,6 @@ export async function createLease(actor, input) {
   });
 }
 
-async function boundAccountsForCoverage(db, id) {
-  const [accounts] = await db.execute(
-    "SELECT COALESCE(a.name,CONCAT(la.label,'（已删除）')) AS name,IF(a.active,a.expiresOn,NULL) AS expiresOn " +
-      "FROM lease_accounts la LEFT JOIN machine_accounts a ON a.id=la.liveAccountId WHERE la.leaseId=? FOR UPDATE",
-    [id],
-  );
-  return accounts;
-}
-
 export async function renewLease(actor, id, input) {
   const end = date(input.endDate, "续租到期日期", true);
   return transaction(async (db) => {
@@ -139,8 +98,7 @@ export async function renewLease(actor, id, input) {
     checkVersion(lease, input.version);
     if (lease.returnedAt) conflict("设备已归还，无法续租");
     if (end <= lease.endDate) invalid("新到期日期必须晚于原到期日期");
-    const accounts = await boundAccountsForCoverage(db, id);
-    const note = coverage(machine, accounts, end, input.coverageNote);
+    const note = coverage(machine, end, input.coverageNote);
     await patchRow(db, "leases", id, { endDate: end, coverageNote: note });
     await auditEvent(
       db,
@@ -179,11 +137,9 @@ export async function changeLeaseEndDate(actor, id, input) {
       status: historical ? "已归还 · 历史约定日期更正" : "在租",
     };
     if (!historical && end > lease.endDate) {
-      const accounts = await boundAccountsForCoverage(db, lease.id);
       const explanation = text(input.coverageNote, "期限处理说明", 512);
       const note = coverage(
         machine,
-        accounts,
         end,
         explanation || lease.coverageNote,
       );

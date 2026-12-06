@@ -1,12 +1,14 @@
 import { calendar } from "./calendar.js";
 import { auditPage, dictionaries } from "./admin.js";
 import { drawLogin, drawUsers, logout, ownPassword } from "./session.js";
-import { options } from "./ui.js";
+import { options, billingCycleLabel } from "./ui.js";
 import { openAiSettings } from "./ai.js";
 import { state, refresh, toast, clearData, api } from "./store.js";
 import {
   openMachineForm,
   openAccountDetail,
+  openClaudeAccountForm,
+  openClaudeRenewal,
   openMachineDetail,
   openLeaseForm,
   openLeaseDetail,
@@ -17,6 +19,7 @@ const pages = {
   overview: ["运营总览", "layout-dashboard"],
   machines: ["我的设备", "hard-drive"],
   leases: ["租约管理", "clipboard-list"],
+  claude: ["Claude 账号", "user-round"],
   clients: ["客户档案", "users"],
   calendar: ["交付日历", "calendar-days"],
   dictionaries: ["分类管理", "layers"],
@@ -24,12 +27,18 @@ const pages = {
   settings: ["模型接口", "command"],
   activity: ["操作记录", "history"],
 };
-const filters = { overview: "all", machines: "all", leases: "all" };
+const filters = {
+  overview: "all",
+  machines: "all",
+  leases: "all",
+  claude: "all",
+};
 const search = {
   overview: "",
   machines: "",
   leases: "",
   clients: "",
+  claude: "",
   activity: "",
 };
 const pageNumbers = {};
@@ -63,6 +72,8 @@ const names = {
   rented: "出租中",
   maintenance: "维护中",
   late: "已逾期",
+  expired: "已过期",
+  inactive: "已停用",
   soon: "即将到期",
   returned: "已归还",
   open: "履约中",
@@ -116,7 +127,7 @@ function nav() {
     '<div class="nav-group second">' +
     (global ? "全部负责人" : "我的业务") +
     "</div>" +
-    ["overview", "leases", "calendar", "clients", "activity"]
+    ["overview", "claude", "leases", "calendar", "clients", "activity"]
       .map((p) => navLink(p, scoped(p)))
       .join("") +
     '<div class="nav-group second">设置</div>' +
@@ -447,6 +458,67 @@ function leaseTable() {
     ) + foot
   );
 }
+function claudeTable() {
+  const type = state.accountTypes.find((item) => item.systemKey === "claude");
+  const accounts = state.accounts.filter((a) => type && a.typeId === type.id);
+  const status = (a) => {
+    if (!a.active) return "inactive";
+    if (!a.expiresOn) return "undated";
+    const days = daysTo(a.expiresOn);
+    return days < 0 ? "expired" : days <= 7 ? "soon" : "current";
+  };
+  const matching = accounts
+    .filter((a) => {
+      const m = machineById(a.machineId);
+      return (
+        (filters.claude === "all" || filters.claude === status(a)) &&
+        matches("claude", a.name, m?.name, m?.machineId)
+      );
+    })
+    .sort(
+      (a, b) =>
+        Number(b.active) - Number(a.active) ||
+        (a.expiresOn || "9999").localeCompare(b.expiresOn || "9999") ||
+        a.id - b.id,
+    );
+  const [items, footer] = pageSlice(matching, "claude");
+  const rows = items
+    .map((a) => {
+      const m = machineById(a.machineId);
+      const statusText = !a.active
+        ? "已停用"
+        : !a.expiresOn
+          ? "未设置"
+          : daysTo(a.expiresOn) <= 7
+            ? dueLabel(daysTo(a.expiresOn))
+            : "";
+      const machine = m
+        ? `<button type="button" class="item-link" data-machine="${m.id}"><b>${html(m.name || "未命名设备")}</b><small>${html(m.machineId)}</small></button>`
+        : "—";
+      const renew =
+        a.active && a.expiresOn
+          ? `<button type="button" class="inline-link" data-renew-claude="${a.id}">登记续期</button>`
+          : "";
+      return `<tr><td><button type="button" class="item-link" data-account="${a.id}"><b>${html(a.name)}</b></button></td>
+      <td>${machine}</td><td><span class="mono">${html(a.expiresOn || "—")}</span>${statusText ? `<small class="claude-date-note">${html(statusText)}</small>` : ""}</td>
+      <td>${billingCycleLabel(a.billingCycle)}</td><td>${a.autoRenew ? "自动顺延" : "手动登记"}</td>
+      <td><div class="claude-actions"><button type="button" class="inline-link" data-edit-claude="${a.id}">编辑</button>${renew}</div></td></tr>`;
+    })
+    .join("");
+  return (
+    table(
+      ["账号名称", "所属设备 / 机器 ID", "到期日", "周期", "续费设置", "操作"],
+      rows,
+      empty(
+        "user-round",
+        accounts.length ? "没有匹配的 Claude 账号" : "暂无 Claude 账号",
+        accounts.length
+          ? "可切换状态或搜索其他设备。"
+          : "添加账号后，可在此查看关联设备与使用期限。",
+      ),
+    ) + footer
+  );
+}
 function customers() {
   const grouped = new Map();
   for (const l of state.leases) {
@@ -600,6 +672,14 @@ function render() {
             ? action("delegate", "代运营建档", "btn", "users")
             : ""),
       ) + devicePanel(page);
+  if (page === "claude")
+    main.innerHTML =
+      heading(
+        "Claude 账号",
+        "按所属设备管理账号、订阅周期和到期日。",
+        action("add-claude", "添加 Claude 账号", "btn primary"),
+      ) +
+      `<section class="panel">${filterBar("claude", ["all", "soon", "expired", "inactive"], "搜索账号、设备或 ID")}<div id="results">${claudeTable()}</div></section>`;
   if (page === "leases")
     main.innerHTML =
       heading(
@@ -672,6 +752,9 @@ main.addEventListener("click", async (e) => {
     p = route();
   if (d.action === "delegate") openMachineForm(null, true);
   if (d.account) openAccountDetail(Number(d.account));
+  if (d.action === "add-claude") openClaudeAccountForm();
+  if (d.editClaude) openClaudeAccountForm(Number(d.editClaude));
+  if (d.renewClaude) openClaudeRenewal(Number(d.renewClaude));
   if (d.action === "add-machine") openMachineForm();
   if (d.action === "add-lease") openLeaseForm();
   if (d.action === "refresh") reloadData(true);
@@ -725,25 +808,51 @@ main.addEventListener("input", (e) => {
   search[p] = e.target.value;
   pageNumbers[p] = 1;
   document.getElementById("results").innerHTML =
-    p === "leases"
-      ? leaseTable()
-      : p === "clients"
-        ? clientTable()
-        : p === "activity"
-          ? activityList()
-          : machineTable(p);
+    p === "claude"
+      ? claudeTable()
+      : p === "leases"
+        ? leaseTable()
+        : p === "clients"
+          ? clientTable()
+          : p === "activity"
+            ? activityList()
+            : machineTable(p);
 });
 const localDay = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Shanghai",
 });
+let lastBillingCheck = 0;
 function refreshCalendarDay() {
   if (
-    !document.hidden &&
-    state.ready &&
-    state.today !== localDay.format(new Date()) &&
-    !reload.disabled
+    document.hidden ||
+    !state.ready ||
+    reload.disabled ||
+    document.querySelector("dialog[open]") ||
+    document.activeElement?.matches(
+      "input, textarea, select, [contenteditable=true]",
+    )
   )
+    return;
+  const now = new Date();
+  const today = localDay.format(now);
+  const typeId = state.accountTypes.find(
+    (item) => item.systemKey === "claude",
+  )?.id;
+  const awaitingRenewal = state.accounts.some(
+    (a) =>
+      a.typeId === typeId &&
+      a.active &&
+      a.autoRenew &&
+      a.expiresOn &&
+      a.expiresOn < today,
+  );
+  if (
+    state.today !== today ||
+    (awaitingRenewal && now.getTime() - lastBillingCheck >= 15000)
+  ) {
+    lastBillingCheck = now.getTime();
     reloadData();
+  }
 }
 document.addEventListener("visibilitychange", refreshCalendarDay);
 setInterval(refreshCalendarDay, 60000);

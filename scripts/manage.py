@@ -264,6 +264,8 @@ def migrate_structure(db):
                      "macLoginAccount": "TEXT NULL", "macLoginSecret": "TEXT NULL",
                      "ownerId": "INT UNSIGNED NULL", "creatorId": "INT UNSIGNED NULL",
                      "categoryId": "INT UNSIGNED NULL", "version": "INT UNSIGNED NOT NULL DEFAULT 1"},
+        "machine_accounts": {"billingCycle": "ENUM('monthly','yearly') NULL",
+                             "autoRenew": "BOOLEAN NOT NULL DEFAULT FALSE", "billingAnchorOn": "DATE NULL"},
         "leases": {"deliveredAt": "DATE NULL", "version": "INT UNSIGNED NOT NULL DEFAULT 1",
                    "coverageNote": "VARCHAR(512) NOT NULL DEFAULT ''"}
     }
@@ -273,7 +275,9 @@ def migrate_structure(db):
         clauses = [f"ADD COLUMN `{name}` {kind}" for name, kind in wanted.items() if name not in columns]
         if clauses:
             mysql(f"ALTER TABLE `{table}` " + ", ".join(clauses), db)
-    migrate_lease_account_links(db)
+    if mysql("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() "
+             "AND TABLE_NAME='lease_accounts'", db) != "0":
+        migrate_lease_account_links(db)
 
 
 def migrate_lease_account_links(db):
@@ -351,6 +355,9 @@ def provision():
     if mysql("SELECT COUNT(*) FROM users WHERE role='admin'", db) == "0":
         manage_admin("init")
     subprocess.run(node_cli("admin-cli.js", "migrate"), env=node_env(), check=True)
+    mysql("UPDATE machine_accounts a JOIN account_types t ON t.id=a.typeId "
+          "SET a.billingCycle=COALESCE(a.billingCycle,'monthly'),a.billingAnchorOn=COALESCE(a.billingAnchorOn,a.expiresOn) "
+          "WHERE t.systemKey='claude' AND (a.billingCycle IS NULL OR (a.billingAnchorOn IS NULL AND a.expiresOn IS NOT NULL))", db)
     enforce_links(db)
     # Grant writes per table so the application cannot rewrite audit history.
     mysql(f"REVOKE UPDATE, DELETE ON `{grant_db}`.* FROM {grant_to};")

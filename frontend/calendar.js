@@ -50,14 +50,19 @@ function records() {
         });
     };
     event(m.deliveredAt, "交付", "设备交付");
+    event(m.activatedAt, "设备激活", "设备激活");
     event(m.macExpiresOn, "设备到期", "设备到期");
     for (const a of state.accounts.filter(
       (a) =>
         a.machineId === m.id &&
         a.active &&
         (!accountType || a.typeId === Number(accountType)),
-    ))
-      event(a.expiresOn, "账号到期", a.name + " 到期", null, a.id);
+    )) {
+      const typeName = state.accountTypes.find((t) => t.id === a.typeId)?.name;
+      const label =
+        typeName && typeName !== a.name ? typeName + " · " + a.name : a.name;
+      event(a.expiresOn, "账号到期", label + " 到期", null, a.id);
+    }
     for (const l of state.leases.filter((l) => l.machineId === m.id)) {
       event(l.startDate, "起租", l.customer + " 起租", l.id);
       event(l.deliveredAt, "交付", l.customer + " 实际交付", l.id);
@@ -86,7 +91,15 @@ export function calendar(main) {
     .toISOString()
     .slice(0, 10);
   const { events, periods } = records();
-  const kinds = ["交付", "起租", "设备到期", "账号到期", "租约到期", "归还"];
+  const kinds = [
+    "交付",
+    "设备激活",
+    "起租",
+    "设备到期",
+    "账号到期",
+    "租约到期",
+    "归还",
+  ];
   const list = events.filter((e) => e.date === selected);
   const cohort = periods.filter((x) => x.startDate <= end && x.end >= start);
   const timeCells =

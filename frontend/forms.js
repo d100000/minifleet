@@ -1,4 +1,4 @@
-import { options, actionLabel, localTime } from "./ui.js";
+import { options, actionLabel, localTime, billingCycleLabel } from "./ui.js";
 import { attachAiToMachineForm } from "./ai.js";
 import { state, api, refresh, toast } from "./store.js";
 
@@ -289,10 +289,10 @@ function machineForm(machine, nested, delegate = false) {
           ),
         ) +
         section(
-          "交付与使用期限",
+          "设备日期",
           grid(
             fixed("deliveredAt", "设备交付日", { type: "date" }),
-            fixed("activatedAt", "激活日", { type: "date" }),
+            fixed("activatedAt", "设备激活日", { type: "date" }),
             fixed("macExpiresOn", "设备到期日", { type: "date" }),
           ),
         ) +
@@ -496,18 +496,47 @@ function bindCredentials(path, machineId) {
     };
   }
 }
-function accountEdit(m, a) {
+function claudeKind() {
+  return state.accountTypes.find((kind) => kind.systemKey === "claude");
+}
+function machineLabel(m) {
+  return m.name ? m.name + " · " + m.machineId : m.machineId;
+}
+function accountEdit(m, a, fixedClaude = false) {
   const kinds = usable(state.accountTypes, m.ownerId, a?.typeId);
+  const claude = claudeKind();
+  const billing = `<section data-claude-billing class="claude-billing">${grid(
+    field("billingCycle", "订阅周期", {
+      options: options(
+        [
+          { id: "monthly", name: "按月" },
+          { id: "yearly", name: "按年" },
+        ],
+        a?.billingCycle || "monthly",
+      ),
+    }),
+  )}<label class="fm-check"><input type="checkbox" name="autoRenew" ${a?.autoRenew ? "checked" : ""}>自动顺延到期日</label>
+    <p data-auto-help></p>
+    <p data-cycle-preview aria-live="polite"></p></section>`;
   render({
-    title: a ? "编辑账号" : "添加账号",
-    subtitle: machineName(m),
+    title: fixedClaude
+      ? a
+        ? "编辑 Claude 账号"
+        : "添加 Claude 账号"
+      : a
+        ? "编辑账号"
+        : "添加账号",
+    subtitle: machineLabel(m),
     form: true,
     submitLabel: "保存账号",
     content: section(
       "账号资料",
       grid(
         field("typeId", "账号类型", {
-          options: options(kinds, a?.typeId),
+          options: options(
+            fixedClaude ? kinds.filter((k) => k.id === claude?.id) : kinds,
+            fixedClaude ? claude.id : a?.typeId,
+          ),
           required: true,
         }),
         field("name", "显示名称", { value: a?.name, required: true }),
@@ -524,6 +553,7 @@ function accountEdit(m, a) {
           }),
         ),
       ) +
+        billing +
         `<label class="fm-check"><input type="checkbox" name="active" ${!a || a.active ? "checked" : ""}>启用账号</label>` +
         (a
           ? disclosure(
@@ -542,6 +572,33 @@ function accountEdit(m, a) {
           : ""),
     ),
   });
+  const form = panel.querySelector("form");
+  const controls = form.elements;
+  const settings = form.querySelector("[data-claude-billing]");
+  const preview = form.querySelector("[data-cycle-preview]");
+  function syncBilling() {
+    const isClaude = Number(controls.typeId.value) === claude?.id;
+    settings.hidden = !isClaude;
+    controls.billingCycle.disabled = !isClaude;
+    const eligible =
+      isClaude && controls.active.checked && Boolean(controls.expiresOn.value);
+    controls.autoRenew.disabled = !eligible;
+    if (!eligible) controls.autoRenew.checked = false;
+    settings.querySelector("[data-auto-help]").textContent = eligible
+      ? "到期日过后按周期更新本地记录。Claude 的账单和扣款由购买渠道处理。"
+      : "启用账号并填写到期日后，可开启自动顺延。";
+    const previewStillValid =
+      a?.nextRenewalOn &&
+      controls.expiresOn.value === a.expiresOn &&
+      controls.billingCycle.value === a.billingCycle;
+    preview.textContent =
+      isClaude && previewStillValid
+        ? "顺延一期后到期日：" + a.nextRenewalOn
+        : "";
+    preview.hidden = !preview.textContent;
+  }
+  form.addEventListener("input", syncBilling);
+  syncBilling();
   bindSave(
     "/machines/" + m.id + "/accounts" + (a ? "/" + a.id : ""),
     a ? "PATCH" : "POST",
@@ -554,6 +611,9 @@ function accountEdit(m, a) {
         throw new Error("已取消清除");
       return {
         ...d,
+        ...(Number(d.typeId) === claude?.id
+          ? { autoRenew: !!d.autoRenew }
+          : {}),
         typeId: Number(d.typeId),
         active: !!d.active,
         clearFields,
@@ -563,6 +623,82 @@ function accountEdit(m, a) {
     "账号资料已保存",
     (r) => show(() => accountDetail(r.id)),
   );
+}
+export function openClaudeAccountForm(accountId) {
+  const kind = claudeKind();
+  const a = state.accounts.find((item) => item.id === accountId);
+  if (accountId) {
+    const m = a && machineFor(a.machineId);
+    if (m && a.typeId === kind?.id) show(() => accountEdit(m, a, true));
+    return;
+  }
+  if (!kind?.active) {
+    toast("请先在分类管理中启用 Claude 账号类型");
+    return;
+  }
+  if (state.machines.length === 1) {
+    show(() => accountEdit(state.machines[0], null, true));
+    return;
+  }
+  show(() => {
+    if (!state.machines.length) {
+      render({
+        title: "添加 Claude 账号",
+        content: '<p class="fm-explain">请先添加账号所属的设备。</p>',
+        footer: button("add-machine", "添加设备", true),
+      });
+      action("add-machine", () => machineForm(null, true));
+      return;
+    }
+    render({
+      title: "选择所属设备",
+      subtitle: "添加 Claude 账号",
+      form: true,
+      submitLabel: "下一步",
+      content: field("machine", "所属设备", {
+        required: true,
+        options:
+          '<option value="">请选择设备</option>' +
+          options(state.machines, null, machineLabel),
+      }),
+    });
+    const form = panel.querySelector("form");
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const m = machineFor(form.elements.machine.value);
+      if (m) show(() => accountEdit(m, null, true), true);
+    };
+  });
+}
+function renewClaudeAccount(a, m) {
+  if (!a?.active || !a.expiresOn || a.typeId !== claudeKind()?.id || !m)
+    return close();
+  render({
+    title: "登记 Claude 续期",
+    subtitle: machineLabel(m),
+    form: true,
+    submitLabel: "确认登记续期",
+    content: section(
+      a.name ? esc(a.name) : "账号",
+      infoGrid([
+        ["订阅周期", billingCycleLabel(a.billingCycle)],
+        ["当前到期日", a.expiresOn],
+        ["续期后到期日", a.nextRenewalOn],
+      ]) +
+        '<p class="fm-explain">确认后，系统将当前到期日顺延一个订阅周期。</p>',
+    ),
+  });
+  bindSave(
+    `/machines/${m.id}/accounts/${a.id}/renew`,
+    "POST",
+    () => ({ version: a.version }),
+    "已登记续期",
+    () => show(() => accountDetail(a.id)),
+  );
+}
+export function openClaudeRenewal(id) {
+  const a = state.accounts.find((item) => item.id === id);
+  if (a) show(() => renewClaudeAccount(a, machineFor(a.machineId)));
 }
 function accountStatus(a) {
   if (!a.active) return "已停用";
@@ -580,9 +716,11 @@ function accountDetail(id) {
   const a = state.accounts.find((x) => x.id === Number(id));
   if (!a) return close();
   const m = machineFor(a.machineId);
+  const isClaude = a.typeId === claudeKind()?.id;
+  const renewal = isClaude && a.active && a.expiresOn;
   render({
     title: a.name,
-    subtitle: machineName(m),
+    subtitle: machineLabel(m),
     content:
       section(
         "账号信息",
@@ -590,7 +728,17 @@ function accountDetail(id) {
           ["类型", state.accountTypes.find((t) => t.id === a.typeId)?.name],
           ["状态", accountStatus(a)],
           ["到期日", a.expiresOn],
-        ]),
+          ...(isClaude
+            ? [
+                ["订阅周期", billingCycleLabel(a.billingCycle)],
+                ["续费设置", a.autoRenew ? "自动顺延到期日" : "手动登记"],
+                ...(renewal ? [["顺延一期后到期日", a.nextRenewalOn]] : []),
+              ]
+            : []),
+        ]) +
+          (isClaude
+            ? '<a class="inline-link" href="https://claude.ai/settings/billing" target="_blank" rel="noopener noreferrer">打开 Claude 网页订阅账单 ↗</a>'
+            : ""),
       ) +
       section(
         "登录凭据",
@@ -603,8 +751,10 @@ function accountDetail(id) {
     footer:
       button("delete-account", "删除账号") +
       button("device", "设备详情") +
+      (renewal ? button("renew-claude", "登记续期") : "") +
       button("edit", "编辑账号", true),
   });
+  action("renew-claude", () => show(() => renewClaudeAccount(a, m), true));
   action("delete-account", () =>
     show(() => confirmAccountDeletion(m, a), true),
   );
@@ -619,8 +769,6 @@ export function openAccountDetail(id) {
   show(() => accountDetail(id));
 }
 function confirmAccountDeletion(m, a) {
-  const lease = currentLease(m.id);
-  const assigned = lease?.accountIds?.includes(a.id);
   render({
     title: "删除设备账号",
     subtitle: machineName(m),
@@ -631,9 +779,8 @@ function confirmAccountDeletion(m, a) {
       infoGrid([
         ["账号名称", a.name],
         ["账号类型", state.accountTypes.find((t) => t.id === a.typeId)?.name],
-        ...(assigned ? [["当前随租交付给", lease.customer]] : []),
       ]) +
-        '<p class="fm-explain">删除后，本机保存的登录标识、密码、补充信息和到期提醒会一并移除。已有租约保留交付时的账号名称。此操作无法在面板中撤销。</p>',
+        '<p class="fm-explain">删除后，本机保存的登录标识、密码、补充信息和到期提醒会一并移除。此操作无法在面板中撤销。</p>',
     ),
   });
   panel.querySelector('[type="submit"]').classList.add("fm-destructive");
@@ -788,8 +935,8 @@ function machineDetail(id) {
               "设备分类",
               state.categories.find((c) => c.id === m.categoryId)?.name,
             ],
-            ["交付日", m.deliveredAt],
-            ["激活日", m.activatedAt],
+            ["设备交付日", m.deliveredAt],
+            ["设备激活日", m.activatedAt],
             ["设备到期日", m.macExpiresOn],
           ]) +
           credentialBlock([
@@ -908,7 +1055,7 @@ function maintenanceForm(m) {
   );
 }
 
-function coverageHint(resources) {
+function coverageHint(getMachine) {
   const form = panel.querySelector("form"),
     end = form.elements.endDate,
     note = form.elements.coverageNote;
@@ -916,24 +1063,14 @@ function coverageHint(resources) {
   hint.setAttribute("role", "status");
   note.after(hint);
   const update = () => {
-    const issues = resources().filter(
-      (r) => end.value && (!r.expiresOn || r.expiresOn < end.value),
-    );
-    note.required = issues.length > 0;
-    hint.textContent = issues
-      .map(
-        (r) =>
-          r.name +
-          " · " +
-          (r.expiresOn
-            ? "将提前 " +
-              Math.round(
-                (Date.parse(end.value) - Date.parse(r.expiresOn)) / 86400000,
-              ) +
-              " 天到期"
-            : "期限待核实"),
-      )
-      .join("，");
+    const machine = getMachine();
+    const expiry = machine?.macExpiresOn;
+    note.required = Boolean(machine && end.value && (!expiry || expiry < end.value));
+    hint.textContent = "";
+    if (note.required) {
+      const days = expiry ? Math.round((Date.parse(end.value) - Date.parse(expiry)) / 86400000) : null;
+      hint.textContent = machineName(machine) + (days === null ? " · 期限待核实" : ` · 将提前 ${days} 天到期`);
+    }
   };
   form.addEventListener("change", update);
   end.addEventListener("input", update);
@@ -973,8 +1110,7 @@ function leaseForm(machineId) {
     content:
       section(
         "出租设备",
-        field("machineId", "设备", { options, required: true }) +
-          "<div data-bindings></div>",
+        field("machineId", "设备", { options, required: true }),
       ) +
       section(
         "租户信息",
@@ -1003,7 +1139,7 @@ function leaseForm(machineId) {
           }),
           field("coverageNote", "期限处理说明", {
             wide: true,
-            placeholder: "设备或随租账号期限不足、未设置时填写",
+            placeholder: "设备到期日早于租约到期日或尚未设置时填写",
           }),
           field("amount", "租约总额（元）", {
             type: "number",
@@ -1018,32 +1154,8 @@ function leaseForm(machineId) {
         ),
       ),
   });
-  const machineInput = panel.querySelector("[name=machineId]"),
-    bindings = panel.querySelector("[data-bindings]");
-  const drawAccounts = () => {
-    const id = Number(machineInput.value);
-    bindings.innerHTML = state.accounts
-      .filter((a) => a.machineId === id && a.active)
-      .map(
-        (a) =>
-          `<label class="fm-check"><input type="checkbox" name="linkedAccount" value="${a.id}">随租交付 · ${esc(a.name)}（${esc(a.expiresOn || "未设到期日")}）</label>`,
-      )
-      .join("");
-  };
-  machineInput.onchange = drawAccounts;
-  drawAccounts();
-  coverageHint(() => {
-    const picked = machineFor(machineInput.value);
-    const ids = new FormData(panel.querySelector("form"))
-      .getAll("linkedAccount")
-      .map(Number);
-    return [
-      ...(picked
-        ? [{ name: machineName(picked), expiresOn: picked.macExpiresOn }]
-        : []),
-      ...state.accounts.filter((a) => ids.includes(a.id)),
-    ];
-  });
+  const machineInput = panel.querySelector("[name=machineId]");
+  coverageHint(() => machineFor(machineInput.value));
   const contact = panel.querySelector("[name=contact]");
   let suggested = "";
   panel.querySelector("[name=customer]").onchange = (e) => {
@@ -1068,9 +1180,6 @@ function leaseForm(machineId) {
       machineId: Number(data.machineId),
       amount: data.amount || null,
       machineVersion: machineFor(data.machineId)?.version,
-      accountIds: new FormData(panel.querySelector("form"))
-        .getAll("linkedAccount")
-        .map(Number),
     }),
     "租约已登记",
     (result) => show(() => leaseDetail(result.id)),
@@ -1098,12 +1207,6 @@ function leaseDetail(id) {
           ["到期日期", l.endDate],
           ["实际交付日", l.deliveredAt],
           ["期限处理说明", l.coverageNote],
-          [
-            "随租账号",
-            (l.accounts || [])
-              .map((a) => (a.label || a.name) + (a.deleted ? "（已删除）" : ""))
-              .join("、"),
-          ],
           ["租约总额", money(l.amount)],
           ...(l.returnedAt ? [["归还日期", l.returnedAt]] : []),
         ]) + button("end-date", "修改到期日"),
@@ -1198,7 +1301,7 @@ function leaseEndDateForm(l, mode) {
           : field("coverageNote", "期限处理说明", {
               wide: true,
               value: renewing ? "" : l.coverageNote,
-              placeholder: "资源期限不足或未填时，记录跟进安排",
+              placeholder: "设备期限不足或未填时，记录跟进安排",
             }),
       ) +
         (l.returnedAt
@@ -1215,20 +1318,7 @@ function leaseEndDateForm(l, mode) {
       const extending = renewing || end.value > l.endDate;
       note.closest(".fm-field").hidden = !extending;
       note.disabled = !extending;
-      if (!extending) return [];
-      const m = machineFor(l.machineId);
-      return [
-        { name: machineName(m), expiresOn: m.macExpiresOn },
-        ...(l.accounts || []).map((binding) => {
-          const account = state.accounts.find(
-            (a) => a.id === binding.accountId,
-          );
-          return {
-            name: binding.label,
-            expiresOn: account?.active ? account.expiresOn : null,
-          };
-        }),
-      ];
+      return extending ? machineFor(l.machineId) : null;
     });
   }
   bindSave(
@@ -1260,7 +1350,7 @@ function returnForm(l) {
           ["原到期日期", l.endDate],
         ]),
       ) +
-      '<p class="fm-explain">确认后将结束本次租约，设备恢复为可出租。请在再次出租前更换 UU 远程密码，并检查上一位租户的账号是否已退出。</p>',
+      '<p class="fm-explain">归还后，设备恢复为可出租，绑定的 Claude 账号继续归这台机器。再次出租前请更换 UU 远程密码，并检查上一位租户的个人账号是否已退出。</p>',
   });
   bindSave(
     `/leases/${l.id}/return`,

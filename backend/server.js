@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import * as store from "./store.js";
 import * as access from "./access.js";
 import { handleAi } from "./ai.js";
+import { startBillingScheduler } from "./billing-scheduler.js";
 
 const port = Number(process.env.PORT || 5831);
 const fePort = Number(process.env.FRONTEND_PORT || 5830);
@@ -126,7 +127,7 @@ async function dispatch(req, res, path, q, ctx) {
       return store.deleteDictionary(user, m[1], id);
   }
   m =
-    /^\/api\/machines\/(\d+)(?:\/(maintenance|credentials|transfer|actions|accounts)(?:\/(\d+)(?:\/(credentials))?)?)?$/.exec(
+    /^\/api\/machines\/(\d+)(?:\/(maintenance|credentials|transfer|actions|accounts)(?:\/(\d+)(?:\/(credentials|renew))?)?)?$/.exec(
       path,
     );
   if (m) {
@@ -139,7 +140,9 @@ async function dispatch(req, res, path, q, ctx) {
       const accountId = m[3] ? store.recordId(m[3]) : null;
       if (accountId && !m[4] && method === "DELETE")
         return store.deleteAccount(user, id, accountId, await body(req));
-      if (m[4] && method === "POST")
+      if (m[4] === "renew" && method === "POST")
+        return store.renewAccount(user, id, accountId, await body(req));
+      if (m[4] === "credentials" && method === "POST")
         return store.accountCredential(user, id, accountId, await body(req));
       if (
         (!accountId && method === "POST") ||
@@ -232,6 +235,16 @@ const server = http.createServer(async (req, res) => {
 });
 server.headersTimeout = 10000;
 server.requestTimeout = 30000;
-server.listen(port, "127.0.0.1", () => console.log("MiniFleet API 已启动"));
+let stopBilling;
+server.listen(port, "127.0.0.1", () => {
+  stopBilling = startBillingScheduler();
+  console.log("MiniFleet API 已启动");
+});
 for (const sig of ["SIGTERM", "SIGINT"])
-  process.once(sig, () => server.close(() => store.pool.end()));
+  process.once(sig, () => {
+    const stopped = stopBilling?.();
+    server.close(async () => {
+      await stopped;
+      await store.pool.end();
+    });
+  });

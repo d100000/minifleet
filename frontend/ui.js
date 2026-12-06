@@ -14,6 +14,9 @@ export function options(rows, id = null, label = (x) => x.name) {
     )
     .join("");
 }
+export function billingCycleLabel(cycle) {
+  return cycle === "yearly" ? "按年" : "按月";
+}
 const actions = {
   "machine.created": "添加设备",
   "machine.updated": "修改设备档案",
@@ -23,6 +26,8 @@ const actions = {
   "machine.maintenance": "变更维护状态",
   "maintenance.changed": "变更维护状态",
   "account.created": "添加设备账号",
+  "account.renewed": "登记账号续期",
+  "account.autoRenewed": "自动顺延账号到期日",
   "account.updated": "修改设备账号",
   "account.deleted": "删除设备账号",
   "lease.created": "登记出租",

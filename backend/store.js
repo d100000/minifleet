@@ -23,12 +23,14 @@ import {
 } from "./domain-common.js";
 import { defaultCategory, usableItem } from "./domain-dictionaries.js";
 import { mutateAccount } from "./domain-accounts.js";
+import { advanceBillingDate } from "./billing-calendar.js";
 import { auditRows } from "./domain-audit.js";
 export { pool, RequestError, recordId, seal, openSecret } from "./domain-db.js";
 export { readAudit } from "./domain-audit.js";
 export { saveDictionary, deleteDictionary } from "./domain-dictionaries.js";
 export {
   saveAccount,
+  renewAccount,
   deleteAccount,
   accountCredential,
 } from "./domain-accounts.js";
@@ -323,24 +325,12 @@ export async function bootstrap(actor, options = {}) {
         " ORDER BY l.id DESC",
       args,
     );
-    const [bound] = await db.execute(
-      "SELECT b.leaseId,b.accountId,b.label,b.liveAccountId IS NULL AS deleted FROM lease_accounts b JOIN leases l ON l.id=b.leaseId JOIN machines m ON m.id=l.machineId" +
-        filter +
-        " ORDER BY b.leaseId,b.accountId",
-      args,
-    );
-    const byLease = new Map();
-    for (const row of bound) {
-      if (!byLease.has(row.leaseId)) byLease.set(row.leaseId, []);
-      byLease.get(row.leaseId).push({
-        id: row.accountId,
-        accountId: row.accountId,
-        label: row.label,
-        deleted: !!row.deleted,
-      });
-    }
     const [accounts] = await db.execute(
-      "SELECT a.id,a.machineId,a.typeId,a.name,a.expiresOn,a.active,a.version,a.loginSecret IS NOT NULL AS hasLogin,a.passwordSecret IS NOT NULL AS hasPassword,a.infoSecret IS NOT NULL AS hasInfo FROM machine_accounts a JOIN machines m ON m.id=a.machineId" +
+      "SELECT a.id,a.machineId,a.typeId,a.name,a.expiresOn,a.active,a.version," +
+        "IF(t.systemKey='claude',COALESCE(a.billingCycle,'monthly'),NULL) AS billingCycle," +
+        "IF(t.systemKey='claude',a.autoRenew,0) AS autoRenew,a.billingAnchorOn," +
+        "a.loginSecret IS NOT NULL AS hasLogin,a.passwordSecret IS NOT NULL AS hasPassword,a.infoSecret IS NOT NULL AS hasInfo " +
+        "FROM machine_accounts a JOIN machines m ON m.id=a.machineId JOIN account_types t ON t.id=a.typeId" +
         filter +
         " ORDER BY a.id",
       args,
@@ -377,17 +367,16 @@ export async function bootstrap(actor, options = {}) {
       machines: machineRows.map((row) =>
         utc({ ...row, maintenance: !!row.maintenance }),
       ),
-      leases: leaseRows.map((row) => {
-        const bindings = byLease.get(row.id) ?? [];
-        return utc({
-          ...row,
-          accounts: bindings,
-          accountIds: bindings.map((b) => b.id),
-        });
-      }),
-      accounts: accounts.map((row) => ({
+      leases: leaseRows.map(utc),
+      accounts: accounts.map(({ billingAnchorOn, ...row }) => ({
         ...row,
         active: !!row.active,
+        autoRenew: !!row.autoRenew,
+        nextRenewalOn: advanceBillingDate(
+          row.expiresOn,
+          row.billingCycle,
+          billingAnchorOn,
+        ),
         hasLogin: !!row.hasLogin,
         hasPassword: !!row.hasPassword,
         hasInfo: !!row.hasInfo,

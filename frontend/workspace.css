@@ -317,3 +317,21 @@
   height: 37px;
   margin-block: 2px;
 }
+.claude-date-note {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+.claude-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 13px;
+}
+.claude-billing {
+  margin-top: 14px;
+}
+.claude-billing > p {
+  color: var(--fm-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
