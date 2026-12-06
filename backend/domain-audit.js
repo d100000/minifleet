@@ -9,6 +9,7 @@ const titles = {
   "maintenance.changed": "变更维护状态",
   "lease.created": "登记出租",
   "lease.delivered": "确认租户交付",
+  "lease.deliveryCorrected": "更正租户交付日",
   "lease.renewed": "办理续租",
   "lease.endDateChanged": "修改租约到期日",
   "lease.returned": "办理归还",

@@ -29,6 +29,7 @@ const actions = {
   "lease.renewed": "办理续租",
   "lease.endDateChanged": "修改租约到期日",
   "lease.delivered": "登记租户交付",
+  "lease.deliveryCorrected": "更正租户交付日",
   "lease.returned": "登记归还",
   "credential.view": "查看凭据",
   "credential.copy": "取用凭据以复制",

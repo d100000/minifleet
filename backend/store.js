@@ -317,7 +317,8 @@ export async function bootstrap(actor, options = {}) {
       args,
     );
     const [leaseRows] = await db.execute(
-      "SELECT l.id,l.machineId,l.customer,l.contact,l.startDate,l.endDate,l.amount,l.notes,l.returnedAt,l.deliveredAt,l.version,l.coverageNote,l.createdAt FROM leases l JOIN machines m ON m.id=l.machineId" +
+      "SELECT l.id,l.machineId,l.customer,l.contact,l.startDate,l.endDate,l.amount,l.notes,l.returnedAt,l.deliveredAt,l.version,l.coverageNote,l.createdAt," +
+        "LAG(l.returnedAt) OVER (PARTITION BY l.machineId ORDER BY l.id) AS previousReturnedAt FROM leases l JOIN machines m ON m.id=l.machineId" +
         filter +
         " ORDER BY l.id DESC",
       args,

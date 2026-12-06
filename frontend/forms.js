@@ -1124,22 +1124,34 @@ function leaseDetail(id) {
   action("device", () => show(() => machineDetail(l.machineId), true));
   action("deliver", () =>
     show(() => {
+      const earliest = l.previousReturnedAt;
+      const latest =
+        l.returnedAt && l.returnedAt < state.today ? l.returnedAt : state.today;
+      const upperLabel = latest === l.returnedAt ? "本次归还日" : "今天";
+      let hint = `最晚可选 ${latest}（${upperLabel}）。提前交付可填写起租日前的日期。`;
+      if (earliest === latest)
+        hint = `上次归还日和${upperLabel}都是 ${latest}，只能选择这一天。`;
+      else if (earliest)
+        hint = `可选 ${earliest}（上次归还日）至 ${latest}（${upperLabel}），含首尾两天。`;
       render({
-        title: "登记实际交付",
+        title: l.deliveredAt ? "更正实际交付日" : "登记实际交付",
+        subtitle: l.customer,
+        symbol: "lease",
         form: true,
-        submitLabel: "确认",
+        submitLabel: l.deliveredAt ? "保存更正" : "确认交付",
         content: field("deliveredAt", "租户实际交付日", {
           type: "date",
-          value: l.deliveredAt || l.returnedAt || state.today,
+          value: l.deliveredAt || latest,
           required: true,
-          attrs: `min="${l.startDate}" max="${l.returnedAt || state.today}"`,
+          attrs: `${earliest ? 'min="' + esc(earliest) + '"' : ""} max="${esc(latest)}"`,
+          hint,
         }),
       });
       bindSave(
         "/leases/" + l.id + "/deliver",
         "POST",
         (d) => ({ ...d, version: l.version }),
-        "交付已记录",
+        l.deliveredAt ? "实际交付日已更正" : "交付已记录",
         () => show(() => leaseDetail(l.id)),
       );
     }, true),

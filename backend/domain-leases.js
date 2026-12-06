@@ -230,22 +230,31 @@ export async function returnLease(actor, id, input = {}) {
 export async function deliverLease(actor, id, input) {
   return transaction(async (db) => {
     const { machine, lease } = await lockedLease(db, actor, id);
-    const deliveredAt = date(input.deliveredAt ?? today(), "实际交付日", true);
+    const currentDay = today();
+    const deliveredAt = date(
+      input.deliveredAt ?? currentDay,
+      "实际交付日",
+      true,
+    );
     if (lease.deliveredAt === deliveredAt)
       return { id, version: lease.version };
     checkVersion(lease, input.version);
-    if (
-      deliveredAt < lease.startDate ||
-      deliveredAt > (lease.returnedAt || today()) ||
-      deliveredAt > today()
-    )
-      invalid("交付日期须在起租至归还之间且不晚于今天");
+    if (deliveredAt > currentDay)
+      invalid("实际交付日不能晚于今天 " + currentDay);
+    if (lease.returnedAt && deliveredAt > lease.returnedAt)
+      invalid("实际交付日不能晚于本次归还日 " + lease.returnedAt);
+    const [[previous]] = await db.execute(
+      "SELECT returnedAt FROM leases WHERE machineId=? AND id<? ORDER BY id DESC LIMIT 1",
+      [machine.id, lease.id],
+    );
+    if (previous?.returnedAt && deliveredAt < previous.returnedAt)
+      invalid("实际交付日不能早于上一份租约的归还日 " + previous.returnedAt);
     await patchRow(db, "leases", id, { deliveredAt });
     await auditEvent(
       db,
       actor,
       machine,
-      "lease.delivered",
+      lease.deliveredAt ? "lease.deliveryCorrected" : "lease.delivered",
       { deliveredAt: [lease.deliveredAt, deliveredAt] },
       "lease",
       id,
